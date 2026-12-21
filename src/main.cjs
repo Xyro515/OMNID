@@ -1,8 +1,8 @@
-const { app, BrowserWindow, WebContentsView, dialog, ipcMain, safeStorage, session } = require('electron');
+const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, safeStorage, session } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { address, canRun, newTab, newWorkspace, pageURL, restore, snapshot } = require('./core.cjs');
+const { address, canRun, newTab, newWorkspace, pageURL, pinnedCount, restore, snapshot } = require('./core.cjs');
 
 const chromeFile = path.join(__dirname, 'index.html');
 const chromeURL = pathToFileURL(chromeFile).href;
@@ -25,7 +25,7 @@ const workspaceSessions = new Map();
 function freshState() {
   const personal = newWorkspace('Personal');
   const work = newWorkspace('Work');
-  return { active: personal.id, workspaces: [personal, work] };
+  return { active: personal.id, searchEngine: 'google', workspaces: [personal, work] };
 }
 
 function readState() {
@@ -55,8 +55,8 @@ function save() {
   lastSnapshot = serialized;
 }
 
-function publish() {
-  save();
+function publish(persist = true) {
+  if (persist) save();
   if (!win.isDestroyed()) win.webContents.send('state', state);
 }
 
@@ -76,16 +76,62 @@ function workspaceSession(workspace) {
   return workspaceSessions.get(workspace.id);
 }
 
-function bindAddressShortcut(contents) {
+function focusAddress() {
+  win.focus();
+  win.webContents.focus();
+  win.webContents.send('focus-address');
+}
+
+function bindShortcuts(contents) {
   contents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown' || !input.control || input.alt || input.shift || input.meta
-        || input.key.toLowerCase() !== 'l') return;
-    if (win.isDestroyed()) return;
+    if (input.type !== 'keyDown' || input.meta || input.isComposing || win.isDestroyed()) return;
     if (contents !== win.webContents && contents !== visible?.webContents) return;
-    event.preventDefault();
-    win.focus();
-    win.webContents.focus();
-    win.webContents.send('focus-address');
+    const workspace = currentWorkspace();
+    const index = workspace.tabs.findIndex(tab => tab.id === workspace.active);
+    const tab = workspace.tabs[index];
+    const key = input.key.toLowerCase();
+    const plain = !input.control && !input.alt && !input.shift;
+    const ctrl = input.control && !input.alt;
+    const alt = input.alt && !input.control && !input.shift;
+    let action;
+    if (ctrl && key === 'tab') {
+      const step = input.shift ? -1 : 1;
+      const count = workspace.tabs.length;
+      action = () => perform('select', workspace.tabs[(index + step + count) % count].id);
+    } else if (ctrl && input.shift && (key === 'pageup' || key === 'pagedown')) {
+      action = () => perform('move', { id: tab.id, toIndex: index + (key === 'pageup' ? -1 : 1) });
+    } else if (ctrl && ['+', '=', '-', '0'].includes(key) && (!input.shift || key === '+')) {
+      action = () => {
+        if (!visible?.getVisible()) return;
+        const page = visible.webContents;
+        const step = key === '-' ? -1 : 1;
+        page.setZoomLevel(key === '0' ? 0 : Math.min(8, Math.max(-7, page.getZoomLevel() + step)));
+      };
+    } else if (ctrl && !input.shift && /^[1-9]$/.test(key)) {
+      const target = workspace.tabs[key === '9' ? workspace.tabs.length - 1 : Number(key) - 1];
+      action = () => target && perform('select', target.id);
+    } else if (ctrl && !input.shift && key === 'l') {
+      action = focusAddress;
+    } else if (ctrl && !input.shift && key === 't') {
+      action = () => {
+        perform('tab');
+        focusAddress();
+      };
+    } else if (ctrl && !input.shift && key === 'w') {
+      action = () => perform('close', tab.id);
+    } else if ((ctrl && !input.shift && key === 'r') || (plain && key === 'f5')) {
+      action = () => perform('reload');
+    } else if (alt && (key === 'arrowleft' || key === 'arrowright')) {
+      action = () => perform(key === 'arrowleft' ? 'back' : 'forward');
+    } else if (plain && key === 'escape' && tab.loading) {
+      action = () => perform('stop');
+    } else if (plain && key === 'f11') {
+      action = () => win.setFullScreen(!win.isFullScreen());
+    }
+    if (action) {
+      event.preventDefault();
+      if (!input.isAutoRepeat) action();
+    }
   });
 }
 
@@ -114,35 +160,96 @@ function tabView(workspace, tab) {
   const contents = view.webContents;
   views.set(tab.id, view);
   protect(contents, partition);
-  bindAddressShortcut(contents);
+  bindShortcuts(contents);
+  Object.assign(tab, { loading: false, canGoBack: false, canGoForward: false, error: null });
+  view.setVisible(false);
+  let pendingURL;
+  let lastError = null;
 
-  function update() {
-    if (win.isDestroyed() || views.get(tab.id) !== view) return;
-    const url = pageURL(contents.getURL());
-    if (!url) return;
-    const title = contents.getTitle() || (url === 'about:blank' ? 'New tab' : new URL(url).host);
-    if (tab.url === url && tab.title === title) return;
-    tab.url = url;
-    tab.title = title;
-    publish();
+  function isLive() {
+    return !win.isDestroyed() && views.get(tab.id) === view;
   }
 
-  contents.on('did-navigate', update);
-  contents.on('did-navigate-in-page', update);
-  contents.on('page-title-updated', update);
+  function commit(url, sameDocument = false) {
+    if (!isLive() || !url || tab.error) return;
+    const persist = tab.url !== url || lastError !== null;
+    tab.url = url;
+    tab.title = tabTitle(url, contents.getTitle());
+    lastError = null;
+    updateHistory(tab, contents);
+    view.setVisible(url !== 'about:blank');
+    if (!sameDocument && url === pendingURL) pendingURL = undefined;
+    publish(persist);
+  }
+
+  contents.on('did-start-navigation', details => {
+    if (!isLive() || !details.isMainFrame || details.isSameDocument) return;
+    pendingURL = pageURL(details.url);
+    tab.loading = true;
+    tab.error = null;
+    publish(false);
+  });
+  contents.on('did-redirect-navigation', details => {
+    if (isLive() && details.isMainFrame && tab.loading) pendingURL = pageURL(details.url);
+  });
+  contents.on('did-navigate', (_event, url) => commit(pageURL(url)));
+  contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+    if (isMainFrame) commit(pageURL(url), true);
+  });
+  contents.on('page-title-updated', (_event, title) => {
+    if (!isLive() || tab.error || tab.url !== contents.getURL()) return;
+    const nextTitle = tabTitle(tab.url, title);
+    if (tab.title === nextTitle) return;
+    tab.title = nextTitle;
+    publish(false);
+  });
+  contents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
+    const failedURL = pageURL(url);
+    if (!isLive() || !isMainFrame || code === -3 || !tab.loading || !failedURL || failedURL !== pendingURL) return;
+    pendingURL = undefined;
+    tab.url = failedURL;
+    tab.title = tabTitle(failedURL);
+    tab.error = code <= -200 && code > -300 ? 'certificate' : 'navigation';
+    lastError = tab.error;
+    tab.loading = false;
+    updateHistory(tab, contents);
+    view.setVisible(false);
+    publish(false);
+  });
+  contents.on('did-stop-loading', () => {
+    if (!isLive()) return;
+    // A cancelled retry or lazy restore can leave the page view hidden.
+    if (!view.getVisible() && tab.url !== 'about:blank') tab.error = lastError || 'navigation';
+    pendingURL = undefined;
+    tab.loading = false;
+    updateHistory(tab, contents);
+    publish(false);
+  });
   contents.loadURL(tab.url).catch(() => {});
   return view;
+}
+
+function tabTitle(url, title) {
+  return url === 'about:blank' ? 'New tab' : title || new URL(url).host;
+}
+
+function updateHistory(tab, contents) {
+  tab.canGoBack = contents.navigationHistory.canGoBack();
+  tab.canGoForward = contents.navigationHistory.canGoForward();
 }
 
 function layout() {
   if (!visible) return;
   const [width, height] = win.getContentSize();
-  visible.setBounds({ x: 76, y: 108, width: Math.max(0, width - 76), height: Math.max(0, height - 108) });
+  visible.setBounds({ x: 68, y: 98, width: Math.max(0, width - 68), height: Math.max(0, height - 98) });
+}
+
+function activeTab(workspace) {
+  return workspace.tabs.find(tab => tab.id === workspace.active);
 }
 
 function activeView(workspace) {
-  const tab = workspace.tabs.find(candidate => candidate.id === workspace.active);
-  return tabView(workspace, tab);
+  return tabView(workspace, activeTab(workspace));
 }
 
 function show() {
@@ -172,11 +279,41 @@ function closeTab(workspace, id) {
   if (workspace.active === id) workspace.active = workspace.tabs[Math.max(0, index - 1)].id;
 }
 
+function openTabMenu(workspace, id) {
+  const index = workspace.tabs.findIndex(tab => tab.id === id);
+  const pinned = workspace.tabs[index].pinned;
+  function item(label, name, offset) {
+    const arg = offset ? { id, toIndex: index + offset } : id;
+    return {
+      label,
+      enabled: canRun(state, name, arg),
+      click() {
+        if (win.isDestroyed() || currentWorkspace() !== workspace) return;
+        const current = workspace.tabs.findIndex(tab => tab.id === id);
+        if (current === -1) return;
+        perform(name, offset ? { id, toIndex: current + offset } : id);
+      },
+    };
+  }
+  Menu.buildFromTemplate([
+    item(pinned ? 'Unpin tab' : 'Pin tab', 'pin'),
+    item('Duplicate tab', 'duplicate'),
+    item('Move left', 'move', -1),
+    item('Move right', 'move', 1),
+    { type: 'separator' },
+    item('Close tab', 'close'),
+  ]).popup({ window: win });
+}
+
 function command(event, name, arg) {
   if (event.sender !== win.webContents || !event.senderFrame
       || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== chromeURL) {
     throw new Error('Unauthorized');
   }
+  return perform(name, arg);
+}
+
+function perform(name, arg) {
   if (!canRun(state, name, arg)) return false;
 
   const workspace = currentWorkspace();
@@ -204,8 +341,37 @@ function command(event, name, arg) {
     case 'close':
       closeTab(workspace, arg);
       break;
+    case 'pin': {
+      const index = workspace.tabs.findIndex(tab => tab.id === arg);
+      const [tab] = workspace.tabs.splice(index, 1);
+      if (tab.pinned) delete tab.pinned;
+      else tab.pinned = true;
+      workspace.tabs.splice(pinnedCount(workspace), 0, tab);
+      break;
+    }
+    case 'duplicate': {
+      const index = workspace.tabs.findIndex(tab => tab.id === arg);
+      const source = workspace.tabs[index];
+      const tab = { ...newTab(), url: source.url, title: source.title };
+      workspace.tabs.splice(Math.max(index + 1, pinnedCount(workspace)), 0, tab);
+      workspace.active = tab.id;
+      break;
+    }
+    case 'move': {
+      const index = workspace.tabs.findIndex(tab => tab.id === arg.id);
+      const [tab] = workspace.tabs.splice(index, 1);
+      workspace.tabs.splice(arg.toIndex, 0, tab);
+      break;
+    }
+    case 'tabMenu':
+      openTabMenu(workspace, arg);
+      return true;
+    case 'searchEngine':
+      state.searchEngine = arg;
+      publish();
+      return true;
     case 'navigate': {
-      const url = address(arg);
+      const url = address(arg, state.searchEngine);
       if (!url) return false;
       const contents = activeView(workspace).webContents;
       contents.loadURL(url).catch(() => {});
@@ -219,9 +385,23 @@ function command(event, name, arg) {
       if (name === 'forward' && history.canGoForward()) history.goForward();
       return true;
     }
-    case 'reload':
-      activeView(workspace).webContents.reload();
+    case 'reload': {
+      const tab = activeTab(workspace);
+      const contents = activeView(workspace).webContents;
+      if (tab.error) contents.loadURL(tab.url).catch(() => {});
+      else contents.reload();
       return true;
+    }
+    case 'stop': {
+      const tab = activeTab(workspace);
+      const contents = activeView(workspace).webContents;
+      if (tab.loading) {
+        tab.loading = false;
+        contents.stop();
+        publish(false);
+      }
+      return true;
+    }
   }
   show();
   return true;
@@ -240,17 +420,29 @@ app.whenReady().then(() => {
     return;
   }
   save();
+  for (const workspace of state.workspaces) {
+    for (const tab of workspace.tabs) {
+      Object.assign(tab, { loading: false, canGoBack: false, canGoForward: false, error: null });
+    }
+  }
+  const windows = process.platform === 'win32';
+  if (windows) Menu.setApplicationMenu(null);
   win = new BrowserWindow({
     width: 1280,
     height: 820,
     minWidth: 640,
     minHeight: 420,
     backgroundColor: '#101014',
+    ...(windows && {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { height: 46, color: '#101014', symbolColor: '#ececf5' },
+      autoHideMenuBar: true,
+    }),
     webPreferences: { ...securePreferences, preload: path.join(__dirname, 'preload.cjs') },
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
-  bindAddressShortcut(win.webContents);
+  bindShortcuts(win.webContents);
   ipcMain.handle('command', command);
   win.webContents.once('did-finish-load', show);
   win.loadFile(chromeFile);

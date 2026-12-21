@@ -40,7 +40,7 @@ test('web contents may open only HTTP(S) and the exact blank page', () => {
 function exampleState() {
   const work = newWorkspace('Work');
   const personal = newWorkspace('Personal');
-  return { active: work.id, workspaces: [personal, work] };
+  return { active: work.id, searchEngine: 'google', workspaces: [personal, work] };
 }
 
 test('new workspaces start with an offline tab and restore distinct IDs', () => {
@@ -170,16 +170,33 @@ async function startWithState(raw) {
   let command;
   const writes = [];
   const visible = new Set();
+  let menu;
+  let savedRaw = raw;
+  let temporaryRaw;
   class Contents extends EventEmitter {
+    url = '';
+    requests = [];
+    navigationHistory = { canGoBack: () => false, canGoForward: () => false };
     setWindowOpenHandler(handler) { this.open = handler; }
     send(channel) { this.emit(channel); }
     focus() {}
-    loadURL() { return Promise.resolve(); }
+    getURL() { return this.url; }
+    getTitle() { return ''; }
+    getZoomLevel() { return this.zoomLevel ?? 0; }
+    setZoomLevel(level) { this.zoomLevel = level; }
+    loadURL(url) {
+      this.requests.push(url);
+      this.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: false });
+      return Promise.resolve();
+    }
+    stop() { this.stopped = true; }
+    close() {}
   }
   class Window extends EventEmitter {
-    constructor() {
+    constructor(options) {
       super();
       win = this;
+      this.options = options;
       this.webContents = new Contents();
       this.webContents.mainFrame = {};
       this.contentView = {
@@ -193,11 +210,15 @@ async function startWithState(raw) {
     }
     getContentSize() { return [1280, 820]; }
     isDestroyed() { return false; }
+    isFullScreen() { return Boolean(this.fullScreen); }
+    setFullScreen(value) { this.fullScreen = value; }
     focus() {}
   }
   class TabView {
     constructor() { this.webContents = new Contents(); }
-    setBounds() {}
+    setBounds(bounds) { this.bounds = bounds; }
+    setVisible(value) { this.visible = value; }
+    getVisible() { return this.visible; }
   }
   app.getPath = () => __dirname;
   app.whenReady = () => Promise.resolve();
@@ -206,6 +227,10 @@ async function startWithState(raw) {
     app,
     BrowserWindow: Window,
     WebContentsView: TabView,
+    Menu: {
+      setApplicationMenu() {},
+      buildFromTemplate: items => ({ popup: () => { menu = items; } }),
+    },
     dialog: { showErrorBox: (...message) => { error = message.join(' '); } },
     ipcMain: { handle: (_channel, handler) => { command = handler; } },
     session: { fromPartition: () => ({
@@ -216,16 +241,22 @@ async function startWithState(raw) {
     }) },
   };
   const mockedFS = {
-    readFileSync: () => raw,
-    writeFileSync: file => writes.push(file),
-    renameSync: (from, to) => writes.push(from, to),
+    readFileSync: () => savedRaw,
+    writeFileSync: (file, value) => {
+      writes.push(file);
+      temporaryRaw = value;
+    },
+    renameSync: (from, to) => {
+      writes.push(from, to);
+      savedRaw = temporaryRaw;
+    },
   };
   const file = require.resolve('../src/main.cjs');
   const load = compileFunction(fs.readFileSync(file, 'utf8'), ['require', '__dirname'], { filename: file });
   const fromMain = require('node:module').createRequire(file);
   load(name => ({ electron, 'node:fs': mockedFS })[name] ?? fromMain(name), require('node:path').dirname(file));
   await new Promise(resolve => setImmediate(resolve));
-  return { win, quit, error, visible, writes, command };
+  return { win, quit, error, visible, writes, command, getMenu: () => menu, getSavedRaw: () => savedRaw };
 }
 
 test('invalid state startup leaves the original untouched and shows native recovery instructions', async () => {
@@ -313,4 +344,184 @@ test('commands validate types and restrict tab IDs to the active workspace', () 
   assert.equal(canRun(state, 'get'), true);
   assert.equal(canRun(state, 'back', 'unexpected'), false);
   assert.equal(canRun(state, 'unknown', work.active), false);
+});
+
+test('tab commands keep pinned tabs together and operate only in the active workspace', async () => {
+  const initial = exampleState();
+  const { win, command } = await startWithState(JSON.stringify(initial));
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  const work = () => run('get').workspaces[1];
+  const original = work().active;
+  run('tab');
+  const other = work().active;
+  assert.equal(run('pin', other), true);
+  assert.deepEqual(work().tabs.map(tab => tab.id), [other, original]);
+  assert.equal(run('move', { id: other, toIndex: 1 }), false);
+  assert.equal(run('duplicate', initial.workspaces[0].active), false);
+  assert.equal(run('duplicate', other), true);
+  const duplicate = work().active;
+  assert.notEqual(duplicate, other);
+  assert.ok(!work().tabs[1].pinned);
+  assert.deepEqual(work().tabs.map(tab => tab.id), [other, duplicate, original]);
+  assert.equal(run('move', { id: duplicate, toIndex: 2 }), true);
+  assert.deepEqual(work().tabs.map(tab => tab.id), [other, original, duplicate]);
+  assert.equal(work().active, duplicate);
+});
+
+test('the attached page stays behind the shell on blank and failure, and reload retries the failed URL', async () => {
+  const initial = exampleState();
+  const { win, command, visible } = await startWithState(JSON.stringify(initial));
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  const active = () => run('get').workspaces[1].tabs[0];
+  const [view] = visible;
+  const contents = view.webContents;
+  const target = 'http://localhost:9300/retry';
+  assert.equal(view.visible, false);
+  assert.deepEqual(view.bounds, { x: 68, y: 98, width: 1212, height: 722 });
+  run('navigate', target);
+  assert.equal(active().loading, true);
+  contents.emit('did-fail-load', {}, -102, 'synthetic subframe error', target, false);
+  assert.equal(active().error, null);
+  contents.emit('did-fail-load', {}, -102, 'synthetic private detail', target, true);
+  assert.equal(active().loading, false);
+  assert.ok(active().error);
+  assert.doesNotMatch(active().error, /synthetic|localhost/);
+  assert.equal(active().url, target);
+  assert.equal(view.visible, false);
+  assert.equal(run('reload'), true);
+  assert.equal(contents.requests.at(-1), target);
+  assert.equal(active().error, null);
+  run('stop');
+  assert.equal(contents.stopped, true);
+  contents.emit('did-fail-load', {}, -3, 'ERR_ABORTED', target, true);
+  contents.emit('did-fail-load', {}, -102, 'late failure', target, true);
+  contents.emit('did-stop-loading');
+  assert.equal(active().loading, false);
+  assert.equal(active().error, 'navigation');
+  run('navigate', target);
+  contents.url = target;
+  contents.navigationHistory.canGoBack = () => true;
+  contents.emit('did-navigate', {}, target);
+  contents.emit('did-stop-loading');
+  assert.equal(active().canGoBack, true);
+  assert.equal(active().canGoForward, false);
+  assert.equal(active().url, target);
+  assert.equal(view.visible, true);
+});
+
+test('a successful retry saves the page for immediate restore', async () => {
+  const initial = exampleState();
+  const { win, command, visible, getSavedRaw } = await startWithState(JSON.stringify(initial));
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  const [view] = visible;
+  const contents = view.webContents;
+  const origin = 'http://127.0.0.1:8090/';
+  const target = origin + 'recovered';
+  contents.url = 'about:blank';
+  contents.emit('did-navigate', {}, contents.url);
+  contents.emit('did-stop-loading');
+
+  run('navigate', target);
+  contents.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', target, true);
+  contents.emit('did-stop-loading');
+  assert.equal(JSON.parse(getSavedRaw()).workspaces[1].tabs[0].url, 'about:blank');
+  assert.equal(run('reload'), true);
+  assert.equal(contents.requests.at(-1), target);
+
+  contents.url = target;
+  contents.emit('did-navigate', {}, target);
+  const savedRaw = getSavedRaw();
+  assert.equal(JSON.parse(savedRaw).workspaces[1].tabs[0].url, origin);
+  const restarted = await startWithState(savedRaw);
+  const [restoredView] = restarted.visible;
+  assert.equal(restoredView.webContents.requests.at(-1), origin);
+});
+
+test('a late blank commit keeps the newer navigation eligible to report a certificate error', async () => {
+  const { win, command, visible } = await startWithState(JSON.stringify(exampleState()));
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  const active = () => run('get').workspaces[1].tabs[0];
+  const [view] = visible;
+  const contents = view.webContents;
+  const target = 'https://127.0.0.1:8090/';
+  assert.equal(contents.requests.at(-1), 'about:blank');
+  run('navigate', target);
+  contents.url = 'about:blank';
+  contents.emit('did-navigate', {}, contents.url);
+  contents.emit('did-fail-load', {}, -202, 'ERR_CERT_AUTHORITY_INVALID', target, true);
+  assert.equal(active().error, 'certificate');
+  contents.emit('did-stop-loading');
+  assert.equal(active().error, 'certificate');
+  assert.equal(active().url, target);
+  assert.equal(active().loading, false);
+  assert.equal(view.visible, false);
+});
+
+test('search and pin metadata survive restore without persisting live navigation state', () => {
+  const state = exampleState();
+  delete state.searchEngine;
+  assert.equal(restore(state).searchEngine, 'google');
+  state.searchEngine = 'bing';
+  const tab = state.workspaces[1].tabs[0];
+  Object.assign(tab, { pinned: true, loading: true, error: 'fixture', canGoBack: true, canGoForward: true });
+  const saved = snapshot(state);
+  assert.equal(saved.searchEngine, 'bing');
+  assert.deepEqual(saved.workspaces[1].tabs[0], { id: tab.id, url: 'about:blank', title: 'New tab', pinned: true });
+  assert.deepEqual(restore(saved), saved);
+  assert.equal(canRun(state, 'searchEngine', 'duckduckgo'), true);
+  assert.equal(canRun(state, 'searchEngine', 'constructor'), false);
+  assert.equal(address('synthetic query', 'duckduckgo'), 'https://duckduckgo.com/?q=synthetic%20query');
+  assert.equal(address('synthetic query', 'bing'), 'https://www.bing.com/search?q=synthetic%20query');
+});
+
+test('native tab menu actions recheck the workspace and target at click time', async () => {
+  const initial = exampleState();
+  const { win, command, getMenu } = await startWithState(JSON.stringify(initial));
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  const [personal, work] = initial.workspaces;
+  assert.equal(run('tabMenu', personal.active), false);
+  assert.equal(run('tabMenu', work.active), true);
+  const menu = getMenu();
+  const action = label => menu.find(item => item.label === label);
+  assert.equal(action('Move left').enabled, false);
+  assert.equal(action('Move right').enabled, false);
+  run('workspace', personal.id);
+  action('Duplicate tab').click();
+  assert.equal(run('get').workspaces[1].tabs.length, 1);
+  run('workspace', work.id);
+  action('Pin tab').click();
+  assert.equal(run('get').workspaces[1].tabs[0].pinned, true);
+  run('close', work.active);
+  action('Duplicate tab').click();
+  assert.equal(run('get').workspaces[1].tabs.length, 1);
+  assert.notEqual(run('get').workspaces[1].active, work.active);
+});
+
+test('desktop shortcuts focus new tabs, cycle the active workspace and zoom only the page', async () => {
+  const initial = exampleState();
+  const { win, visible, command } = await startWithState(JSON.stringify(initial));
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  const shell = win.webContents;
+  const [first] = visible;
+  let focusRequests = 0;
+  shell.on('focus-address', () => { focusRequests++; });
+  function press(contents, key, modifiers = {}) {
+    let prevented = false;
+    contents.emit('before-input-event', { preventDefault: () => { prevented = true; } },
+      { type: 'keyDown', key, ...modifiers });
+    return prevented;
+  }
+  assert.equal(press(first.webContents, 't', { control: true }), true);
+  assert.equal(focusRequests, 1);
+  assert.equal(press(first.webContents, 'w', { control: true }), false);
+  assert.equal(run('get').workspaces[1].tabs.length, 2);
+  assert.equal(press(shell, 'Tab', { control: true }), true);
+  assert.equal(run('get').workspaces[1].active, initial.workspaces[1].active);
+  run('navigate', 'http://localhost:9300/zoom');
+  first.webContents.emit('did-navigate', {}, 'http://localhost:9300/zoom');
+  assert.equal(press(shell, '+', { control: true, shift: true }), true);
+  assert.equal(first.webContents.getZoomLevel(), 1);
+  assert.equal(shell.getZoomLevel(), 0);
+  assert.equal(press(first.webContents, 'F11'), true);
+  assert.equal(win.isFullScreen(), true);
 });

@@ -8,7 +8,8 @@
     "phase00:auth": "electron scripts/phase00-auth.cjs",
     "test": "node --test tests/core.test.cjs tests/auth-launcher.test.cjs",
     "test:renderer": "node tests/renderer.cjs",
-    "test:electron": "node tests/electron-smoke.cjs"
+    "test:electron": "node tests/electron-smoke.cjs",
+    "test:tabs": "node tests/electron-smoke.cjs --tabs"
   },
   "devDependencies": {
     "electron": "45.8.2"

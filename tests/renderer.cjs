@@ -13,7 +13,7 @@ assert.ok(chrome, 'Set CHROME_EXE to an installed Chromium browser to run the re
 
 // This substitutes only the preload contract. Partition checks need the Electron test.
 function fixture() {
-  const tab = { id: 'one', title: '<i>Local fixture</i>', url: 'https://one.test/' }
+  const tab = { id: 'one', title: '<i>Local fixture</i>', url: 'https://one.test/', canGoBack: true, canGoForward: true }
   const state = { active: 'a', workspaces: [
     { id: 'a', name: 'Personal', active: 'one', tabs: [tab] },
     { id: 'b', name: 'Work', active: 'two', tabs: [{ ...tab, id: 'two', url: 'https://two.test/' }] }
@@ -36,11 +36,11 @@ function fixture() {
     const issued = (cmd, value) => check(commands.some(([c, v]) => c === cmd && v === value), cmd)
     try {
       check(find('#tabs').textContent.includes(tab.title) && !find('#tabs i'), 'title was not literal')
-      const add = Array.from(document.querySelectorAll('#spaces button')).find(b => b.textContent.trim() === '+')
+      const add = find('#new-workspace')
       add.click()
       const field = document.activeElement
       check(field.matches('input') && field.id !== 'address', 'missing inline workspace field')
-      check(field.getBoundingClientRect().bottom <= 108, 'workspace field below toolbar')
+      check(field.getBoundingClientRect().bottom <= 98, 'workspace field below toolbar')
       field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       check(document.activeElement.id === 'new-workspace', 'Escape did not restore focus')
       add.click()
@@ -75,6 +75,53 @@ function fixture() {
       issued('close', 'two')
       click('#new-tab')
       issued('tab')
+      const active = state.workspaces[1]
+      active.tabs[0].loading = true
+      active.tabs[0].canGoForward = false
+      window.publish(state)
+      check(find('#forward').disabled, 'forward still enabled')
+      click('#reload')
+      issued('stop')
+      click('#tab-actions')
+      issued('tabMenu', 'two')
+      active.tabs[0].loading = false
+      active.tabs[0].error = 'Offline'
+      window.publish(state)
+      check(!find('#failure').hidden, 'missing error page')
+      active.tabs.push(...Array.from({length: 18}, (_, i) => ({...tab, id: 'extra' + i})))
+      active.tabs[1].url = 'about:blank'
+      active.active = 'extra0'
+      window.publish(state)
+      check(!find('#home').hidden && find('#failure').hidden, 'wrong new tab surface')
+      check(find('#address').value === '', 'address leaked across tabs')
+      check(find('#tab-list').scrollWidth > find('#tab-list').clientWidth, 'missing overflow case')
+      check(find('#new-tab').getBoundingClientRect().right <= innerWidth - 145, 'new tab hidden by window controls')
+      check(find('#tab-extra0').getBoundingClientRect().height >= 32, 'squashed tab')
+      find('#engine').value = 'bing'
+      find('#engine').dispatchEvent(new Event('change'))
+      issued('searchEngine', 'bing')
+      find('#query').value = 'local fixture'
+      find('#search-form').requestSubmit()
+      issued('navigate', 'local fixture')
+      const from = find('#tab-extra0').parentElement
+      const to = find('#tab-extra1').parentElement
+      const dataTransfer = new DataTransfer()
+      for (const [el, type] of [[from,'dragstart'],[to,'dragover'],[to,'drop']]) {
+        el.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true }))
+      }
+      check(commands.some(([c, arg]) => c === 'move' && arg.id === 'extra0' && arg.toIndex === 2), 'drag reorder')
+      find('#address').focus()
+      active.tabs.push(...active.tabs.splice(1, 1))
+      window.publish(structuredClone(state))
+      const strip = find('#tab-list').getBoundingClientRect()
+      check(from.getBoundingClientRect().right <= strip.right + 1, 'active tab lost offscreen after moving')
+      check(document.activeElement === address, 'reordering stole address focus')
+      const backgroundClose = find('#close-two')
+      backgroundClose.focus()
+      active.tabs.at(-1).loading = true
+      window.publish(structuredClone(state))
+      check(document.activeElement === backgroundClose, 'loading changed focused button')
+      check(backgroundClose.getBoundingClientRect().left >= strip.left - 1, 'loading hid focused button')
       document.body.dataset.result = 'pass'
     } catch (error) {
       document.body.dataset.result = error.message
@@ -85,7 +132,7 @@ function fixture() {
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-renderer-'))
 try {
   const src = path.join(__dirname, '../src')
-  for (const file of ['style.css', 'ui.js']) fs.copyFileSync(path.join(src, file), path.join(root, file))
+  for (const file of ['style.css', 'ui.js', 'landscape.js']) fs.copyFileSync(path.join(src, file), path.join(root, file))
   const html = fs.readFileSync(path.join(src, 'index.html'), 'utf8')
   const index = path.join(root, 'index.html')
   fs.writeFileSync(index, html.replace('<script src="ui.js">', '<script src="fixture.js"></script><script src="ui.js">'))

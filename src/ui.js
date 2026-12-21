@@ -4,17 +4,27 @@ const address = $('address');
 const nav = $('nav');
 const workspaceForm = $('workspace-form');
 const workspaceName = $('workspace-name');
-let displayedURL = '';
+const list = $('tab-list');
+let current;
+let workspace;
+let drag;
 
-function button(id, label, action, active = false, description = label) {
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const use = document.createElementNS(svg.namespaceURI, 'use');
+  use.setAttribute('href', '#' + name);
+  svg.setAttribute('aria-hidden', 'true');
+  svg.append(use);
+  return svg;
+}
+
+function button(id, label, action) {
   const element = document.createElement('button');
   element.id = id;
   element.type = 'button';
-  element.textContent = label;
-  element.title = description;
-  element.setAttribute('aria-label', description);
+  element.title = label;
+  element.setAttribute('aria-label', label);
   element.onclick = action;
-  element.classList.toggle('active', active);
   return element;
 }
 
@@ -24,15 +34,9 @@ function closeWorkspaceForm() {
   nav.hidden = false;
 }
 
-function openWorkspaceForm() {
-  workspaceForm.hidden = false;
-  nav.hidden = true;
-  workspaceName.focus();
-}
-
 function focusAddress() {
-  if (!workspaceForm.hidden) closeWorkspaceForm();
-  if (document.activeElement !== address) address.value = displayedURL;
+  $('shortcuts').close();
+  closeWorkspaceForm();
   address.focus();
   address.select();
 }
@@ -42,64 +46,267 @@ function cancelWorkspace() {
   $('new-workspace').focus();
 }
 
+function renderSpaces(spaces) {
+  const rail = $('spaces');
+  const focused = rail.contains(document.activeElement) && document.activeElement.id;
+  rail.replaceChildren();
+  for (const space of spaces) {
+    const choice = button('workspace-' + space.id, space.name, () => call('workspace', space.id));
+    choice.textContent = Array.from(space.name).slice(0, 2).join('').toUpperCase();
+    if (space.id === workspace.id) {
+      choice.className = 'active';
+      choice.setAttribute('aria-current', 'true');
+    }
+    rail.append(choice);
+  }
+  const add = button('new-workspace', 'New workspace', () => {
+    workspaceForm.hidden = false;
+    nav.hidden = true;
+    workspaceName.focus();
+  });
+  add.append(icon('plus'));
+  rail.append(add);
+  if (focused) $(focused)?.focus({ preventScroll: true });
+}
+
+function openMenu(id) {
+  call('tabMenu', id);
+}
+
+function tabItem(tab) {
+  const item = document.createElement('div');
+  item.className = 'tab';
+  item.dataset.id = tab.id;
+  item.draggable = true;
+  item.setAttribute('role', 'presentation');
+  const choose = button('tab-' + tab.id, tab.title, () => call('select', tab.id));
+  choose.className = 'choose';
+  choose.setAttribute('role', 'tab');
+  choose.onkeydown = event => {
+    const tabs = workspace.tabs;
+    const i = tabs.findIndex(t => t.id === tab.id);
+    const positions = {
+      ArrowLeft: (i + tabs.length - 1) % tabs.length,
+      ArrowRight: (i + 1) % tabs.length,
+      Home: 0, End: tabs.length - 1,
+    };
+    if (event.key === 'F10' && event.shiftKey) {
+      event.preventDefault();
+      openMenu(tab.id);
+    } else if (Object.hasOwn(positions, event.key) && !event.altKey && !event.ctrlKey) {
+      event.preventDefault();
+      const next = tabs[positions[event.key]].id;
+      $('tab-' + next).focus();
+      call('select', next);
+    }
+  };
+  const close = button('close-' + tab.id, 'Close tab', () => call('close', tab.id));
+  close.className = 'close';
+  close.append(icon('cross'));
+  close.draggable = false;
+  item.oncontextmenu = event => {
+    event.preventDefault();
+    openMenu(tab.id);
+  };
+  item.onauxclick = event => {
+    if (event.button === 1) call('close', tab.id);
+  };
+  item.append(choose, close);
+  return item;
+}
+
+function renderTabs(changed) {
+  const focused = list.contains(document.activeElement) && document.activeElement.id;
+  const selectedIndex = workspace.tabs.findIndex(t => t.id === current.id);
+  const moved = list.children[selectedIndex]?.dataset.id !== current.id;
+  const keep = new Set(workspace.tabs.map(t => t.id));
+  for (const child of [...list.children]) {
+    if (!keep.has(child.dataset.id)) child.remove();
+  }
+  workspace.tabs.forEach((tab, i) => {
+    const item = $('tab-' + tab.id)?.parentElement || tabItem(tab);
+    if (list.children[i] !== item) list.insertBefore(item, list.children[i] || null);
+    const [choice, close] = item.children;
+    const selected = tab.id === current.id;
+    item.classList.toggle('active', selected);
+    item.classList.toggle('pinned', !!tab.pinned);
+    choice.tabIndex = selected ? 0 : -1;
+    choice.setAttribute('aria-selected', String(selected));
+    const title = tab.url === 'about:blank' ? 'New tab' : tab.title || tab.url;
+    const mark = tab.pinned ? 'pin' : tab.error ? 'warning' : tab.url === 'about:blank' ? 'brand' : 'globe';
+    const label = (tab.pinned ? 'Pinned · ' : '') + title;
+    if (!choice.firstChild || choice.title !== label || choice.dataset.mark !== mark) {
+      choice.title = label;
+      choice.setAttribute('aria-label', label);
+      choice.dataset.mark = mark;
+      const text = document.createElement('span');
+      text.textContent = tab.pinned ? Array.from(title)[0].toUpperCase() : title;
+      choice.replaceChildren(icon(mark), text);
+    }
+    choice.setAttribute('aria-busy', String(!!tab.loading));
+    close.hidden = !!tab.pinned;
+    close.setAttribute('aria-label', 'Close ' + title);
+  });
+  const active = $('tab-' + current.id);
+  if (focused && (!$(focused) || $(focused).hidden || !list.contains(document.activeElement))) active.focus();
+  if (changed || moved) active.parentElement.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function clearDrop() {
+  list.querySelector('[data-drop]')?.removeAttribute('data-drop');
+}
+
+list.addEventListener('dragstart', event => {
+  const item = event.target.closest('.tab');
+  if (!item) return;
+  drag = item.dataset.id;
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('application/x-identity-tab', drag);
+});
+list.addEventListener('dragover', event => {
+  const item = event.target.closest('.tab');
+  const tabs = workspace.tabs;
+  const from = tabs.findIndex(t => t.id === drag);
+  const to = tabs.findIndex(t => t.id === item?.dataset.id);
+  clearDrop();
+  if (from < 0 || to < 0 || from === to || !!tabs[from].pinned !== !!tabs[to].pinned) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+  item.dataset.drop = from < to ? 'after' : 'before';
+});
+list.addEventListener('drop', event => {
+  event.preventDefault();
+  const item = event.target.closest('[data-drop]');
+  if (item && drag) {
+    const toIndex = workspace.tabs.findIndex(t => t.id === item.dataset.id);
+    call('move', { id: drag, toIndex });
+  }
+  clearDrop();
+  drag = null;
+});
+list.addEventListener('dragend', () => { clearDrop(); drag = null; });
+list.addEventListener('wheel', event => {
+  if (list.scrollWidth <= list.clientWidth || !event.deltaY) return;
+  event.preventDefault();
+  list.scrollLeft += event.deltaY;
+}, { passive: false });
+
+function showAddress() {
+  address.value = current.url === 'about:blank' ? '' : current.url;
+  address.parentElement.classList.remove('invalid');
+  address.removeAttribute('aria-invalid');
+}
+
 function render(state) {
-  const workspace = state.workspaces.find(candidate => candidate.id === state.active);
-  const tab = workspace.tabs.find(candidate => candidate.id === workspace.active);
-  const activeElement = document.activeElement;
-  const spaces = $('spaces');
-  const tabs = $('tabs');
-  const chromeButton = spaces.contains(activeElement) || tabs.contains(activeElement);
-
-  spaces.replaceChildren();
-  for (const candidate of state.workspaces) {
-    spaces.append(button('workspace-' + candidate.id, candidate.name.slice(0, 2).toUpperCase(),
-      () => call('workspace', candidate.id), candidate.id === workspace.id, candidate.name));
+  const next = state.workspaces.find(w => w.id === state.active);
+  const tab = next.tabs.find(t => t.id === next.active);
+  const switched = current?.id !== tab.id;
+  const switchedWorkspace = workspace?.id !== next.id;
+  workspace = next;
+  current = tab;
+  if (switchedWorkspace) {
+    renderSpaces(state.workspaces);
+    $('workspace-label').textContent = next.name;
+    $('workspace-label').title = next.name;
+    $('workspace-' + next.id).scrollIntoView({ block: 'nearest' });
   }
-  spaces.append(button('new-workspace', '+', openWorkspaceForm, false, 'New workspace'));
-
-  tabs.replaceChildren();
-  for (const candidate of workspace.tabs) {
-    const item = document.createElement('div');
-    item.className = 'tab';
-    item.append(
-      button('tab-' + candidate.id, candidate.title, () => call('select', candidate.id), candidate.id === tab.id),
-      button('close-' + candidate.id, '\u00d7', () => call('close', candidate.id), false, 'Close tab'),
-    );
-    tabs.append(item);
+  if (switched) {
+    closeWorkspaceForm();
+    $('shortcuts').close();
+    $('query').value = '';
   }
-  tabs.append(button('new-tab', '+', () => call('tab'), false, 'New tab'));
+  renderTabs(switched);
+  if (switched || document.activeElement !== address) showAddress();
+  $('back').disabled = !tab.canGoBack;
+  $('forward').disabled = !tab.canGoForward;
+  nav.classList.toggle('loading', !!tab.loading);
+  const reload = $('reload');
+  reload.title = tab.loading ? 'Stop (Esc)' : 'Reload (Ctrl+R)';
+  reload.setAttribute('aria-label', tab.loading ? 'Stop' : 'Reload');
+  reload.querySelector('use').setAttribute('href', tab.loading ? '#cross' : '#refresh');
+  const blank = tab.url === 'about:blank';
+  const mark = tab.error ? 'warning' : blank ? 'search' : tab.url.startsWith('https:') ? 'lock' : 'globe';
+  $('site-icon').querySelector('use').setAttribute('href', '#' + mark);
+  $('home').hidden = !blank || !!tab.error;
+  $('failure').hidden = !tab.error;
+  if (tab.error) {
+    $('return').disabled = !tab.canGoBack;
+    $('reason').textContent = tab.error === 'certificate'
+      ? 'The secure connection failed. Check the website address and certificate.'
+      : 'Check the address and your internet connection, then try again.';
+  }
+  const engine = $('engine');
+  engine.value = state.searchEngine || 'google';
+  const google = engine.value === 'google';
+  document.querySelector('.engine-logo').toggleAttribute('hidden', !google);
+  $('engine-name').hidden = google;
+  $('engine-name').textContent = engine.selectedOptions[0].textContent;
+  $('engine-picker').title = 'Search with ' + engine.selectedOptions[0].textContent;
+}
 
-  if (chromeButton) ($(activeElement.id) || $('tab-' + tab.id)).focus({ preventScroll: true });
-  displayedURL = tab.url;
-  if (document.activeElement !== address) address.value = displayedURL;
+async function navigate(input) {
+  const value = input.value.trim();
+  if (!value) return;
+  const id = current.id;
+  const accepted = await call('navigate', value);
+  if (id !== current.id || input.value.trim() !== value) return;
+  if (accepted) {
+    input.blur();
+  } else {
+    input.focus();
+    input.select();
+    input.setAttribute('aria-invalid', 'true');
+    input.parentElement.classList.add('invalid');
+  }
 }
 
 window.browser.subscribe(render);
 window.browser.onFocusAddress(focusAddress);
 call('get').then(render);
-
-for (const command of ['back', 'forward', 'reload']) {
-  $(command).onclick = () => call(command);
-}
-
-nav.onsubmit = async event => {
-  event.preventDefault();
-  const value = address.value;
-  if (await call('navigate', value) && document.activeElement === address && address.value === value) {
-    address.blur();
-    address.value = displayedURL;
-  }
+for (const id of ['back', 'forward']) $(id).onclick = () => call(id);
+$('reload').onclick = () => call(current.loading ? 'stop' : 'reload');
+$('tab-actions').onclick = () => openMenu(current.id);
+$('return').onclick = () => call('back');
+$('retry').onclick = () => call('reload');
+$('engine').onchange = event => call('searchEngine', event.target.value);
+$('links').onclick = event => {
+  const choice = event.target.closest('button[data-url]');
+  if (choice) call('navigate', choice.dataset.url);
 };
-
+$('help').onclick = () => $('shortcuts').showModal();
+$('new-tab').onclick = async () => {
+  if (await call('tab')) focusAddress();
+};
+for (const input of [address, $('query')]) {
+  input.form.onsubmit = event => {
+    event.preventDefault();
+    navigate(input);
+  };
+  input.oninput = () => {
+    input.parentElement.classList.remove('invalid');
+    input.removeAttribute('aria-invalid');
+  };
+  input.onkeydown = event => {
+    if (event.key === 'Escape') {
+      if (input === address) showAddress();
+      else input.value = '';
+      input.blur();
+    }
+  };
+}
+address.onfocus = () => address.select();
 workspaceForm.onsubmit = async event => {
   event.preventDefault();
-  if (await call('create', workspaceName.value)) {
-    closeWorkspaceForm();
-    focusAddress();
-  }
+  if (await call('create', workspaceName.value)) focusAddress();
+  else workspaceName.select();
 };
-
 $('cancel-workspace').onclick = cancelWorkspace;
-workspaceForm.onkeydown = event => {
-  if (event.key === 'Escape') cancelWorkspace();
-};
+workspaceForm.onkeydown = event => { if (event.key === 'Escape') cancelWorkspace(); };
+
+function updateTime() {
+  const now = new Date();
+  $('clock').textContent = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  $('date').textContent = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  setTimeout(updateTime, 60000 - (Date.now() % 60000));
+}
+updateTime();

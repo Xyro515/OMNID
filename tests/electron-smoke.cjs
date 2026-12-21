@@ -10,7 +10,16 @@ async function run() {
   const electron = process.env.ELECTRON_EXE || require('electron')
   assert.ok(path.isAbsolute(electron) && fs.existsSync(electron), 'Missing Electron executable')
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-smoke-'))
+  const tabs = process.argv.includes('--tabs')
+  let offline = true
   const server = http.createServer((req, res) => {
+    if (req.url === '/slow') return
+    if (req.url === '/fail' && offline) {
+      res.writeHead(200, { 'Content-Length': '20' })
+      res.socket.destroy()
+      return
+    }
+    if (req.url === '/enable-retry') offline = false
     res.writeHead(200, {
       'Content-Type': 'text/html',
       'Cache-Control': 'no-store',
@@ -24,10 +33,11 @@ async function run() {
       server.listen(0, '127.0.0.1', resolve)
     })
     const origin = 'http://127.0.0.1:' + server.address().port
-    for (const step of ['seed', 'restart']) {
+    const driver = tabs ? 'phase01-driver.cjs' : 'electron-driver.cjs'
+    for (const step of tabs ? ['tabs', 'restore-tabs'] : ['seed', 'restart']) {
       const child = spawn(electron, [
         '--user-data-dir=' + profile, '--disable-background-networking',
-        path.join(__dirname, 'electron-driver.cjs'), '--', origin, step, profile
+        path.join(__dirname, driver), '--', origin, step, profile
       ], { windowsHide: true, stdio: 'inherit' })
       const timer = setTimeout(() => child.kill(), 45000)
       try {
@@ -44,6 +54,7 @@ async function run() {
     }
   } finally {
     server.close()
+    server.closeAllConnections()
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 })
   }
 }
