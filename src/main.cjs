@@ -2,7 +2,8 @@ const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, safeStorage,
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { address, canRun, newTab, newWorkspace, pageURL, pinnedCount, restore, snapshot } = require('./core.cjs');
+const { address, canRun, newTab, newWorkspace, pageURL, pinnedCount, reopenURL, restore, snapshot,
+  usableWorkspace } = require('./core.cjs');
 
 const chromeFile = path.join(__dirname, 'index.html');
 const chromeURL = pathToFileURL(chromeFile).href;
@@ -19,12 +20,16 @@ let state;
 let stateFile;
 let visible;
 let lastSnapshot;
+let managing = false;
 const views = new Map();
 const workspaceSessions = new Map();
+const workspaceContents = new Map();
+const closingContents = new WeakMap();
+const workspaceChanges = new Set();
 
 function freshState() {
   const personal = newWorkspace('Personal');
-  const work = newWorkspace('Work');
+  const work = newWorkspace('Work', 1);
   return { active: personal.id, searchEngine: 'google', workspaces: [personal, work] };
 }
 
@@ -46,13 +51,22 @@ function readState() {
   return restore(parsed, pathStorage);
 }
 
-function save() {
-  const serialized = JSON.stringify(snapshot(state, pathStorage), null, 2);
+function save(nextState = state, flush = false) {
+  const serialized = JSON.stringify(snapshot(nextState, pathStorage), null, 2);
   if (serialized === lastSnapshot) return;
   const temporary = stateFile + '.' + process.pid + '.tmp';
-  fs.writeFileSync(temporary, serialized);
+  fs.writeFileSync(temporary, serialized, { flush });
   fs.renameSync(temporary, stateFile);
   lastSnapshot = serialized;
+}
+
+function trySave(nextState) {
+  try {
+    save(nextState);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function publish(persist = true) {
@@ -84,7 +98,7 @@ function focusAddress() {
 
 function bindShortcuts(contents) {
   contents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown' || input.meta || input.isComposing || win.isDestroyed()) return;
+    if (managing || input.type !== 'keyDown' || input.meta || input.isComposing || win.isDestroyed()) return;
     if (contents !== win.webContents && contents !== visible?.webContents) return;
     const workspace = currentWorkspace();
     const index = workspace.tabs.findIndex(tab => tab.id === workspace.active);
@@ -135,14 +149,47 @@ function bindShortcuts(contents) {
   });
 }
 
-function protect(contents, partition) {
+function trackContents(workspace, contents) {
+  if (!workspaceContents.has(workspace.id)) workspaceContents.set(workspace.id, new Set());
+  const owned = workspaceContents.get(workspace.id);
+  owned.add(contents);
+  contents.once('destroyed', () => {
+    owned.delete(contents);
+    if (!owned.size) workspaceContents.delete(workspace.id);
+  });
+}
+
+function closeContents(contents) {
+  if (contents.isDestroyed()) return Promise.resolve();
+  if (closingContents.has(contents)) return closingContents.get(contents);
+  let onDestroyed;
+  const closing = new Promise(resolve => {
+    onDestroyed = resolve;
+    contents.once('destroyed', onDestroyed);
+  });
+  closingContents.set(contents, closing);
+  try {
+    contents.close();
+  } catch (error) {
+    contents.removeListener('destroyed', onDestroyed);
+    closingContents.delete(contents);
+    return Promise.reject(error);
+  }
+  return closing;
+}
+
+function protect(contents, workspace, partition) {
+  trackContents(workspace, contents);
+  function ownsPage() {
+    return usableWorkspace(workspace) && !contents.isDestroyed() && !closingContents.has(contents);
+  }
   function guard(event, url) {
-    if (!pageURL(event.url ?? url?.url ?? url)) event.preventDefault();
+    if (!ownsPage() || !pageURL(event.url ?? url?.url ?? url)) event.preventDefault();
   }
   contents.on('will-navigate', guard);
   contents.on('will-redirect', guard);
   contents.setWindowOpenHandler(({ url }) => {
-    if (!pageURL(url)) return { action: 'deny' };
+    if (!ownsPage() || !pageURL(url)) return { action: 'deny' };
     return {
       action: 'allow',
       overrideBrowserWindowOptions: {
@@ -150,7 +197,20 @@ function protect(contents, partition) {
       },
     };
   });
-  contents.on('did-create-window', child => protect(child.webContents, partition));
+  contents.on('did-create-window', child => {
+    const page = child.webContents;
+    if (page.isDestroyed()) return;
+    if (ownsPage() && page.session === partition) {
+      protect(page, workspace, partition);
+    } else {
+      trackContents(workspace, page);
+      closeContents(page).catch(() => {});
+    }
+  });
+}
+
+function resetTab(tab) {
+  Object.assign(tab, { loading: false, canGoBack: false, canGoForward: false, error: null });
 }
 
 function tabView(workspace, tab) {
@@ -159,15 +219,15 @@ function tabView(workspace, tab) {
   const view = new WebContentsView({ webPreferences: { ...securePreferences, session: partition } });
   const contents = view.webContents;
   views.set(tab.id, view);
-  protect(contents, partition);
+  protect(contents, workspace, partition);
   bindShortcuts(contents);
-  Object.assign(tab, { loading: false, canGoBack: false, canGoForward: false, error: null });
+  resetTab(tab);
   view.setVisible(false);
   let pendingURL;
   let lastError = null;
 
   function isLive() {
-    return !win.isDestroyed() && views.get(tab.id) === view;
+    return !win.isDestroyed() && usableWorkspace(workspace) && views.get(tab.id) === view;
   }
 
   function commit(url, sameDocument = false) {
@@ -252,31 +312,96 @@ function activeView(workspace) {
   return tabView(workspace, activeTab(workspace));
 }
 
-function show() {
-  const view = activeView(currentWorkspace());
+function attach(view) {
   if (visible !== view) {
     if (visible) win.contentView.removeChildView(visible);
-    win.contentView.addChildView(view);
+    if (view) win.contentView.addChildView(view);
     visible = view;
   }
-  layout();
-  publish();
 }
 
-function closeTab(workspace, id) {
+function show(persist = false) {
+  if (win.isDestroyed()) return;
+  attach(managing ? undefined : activeView(currentWorkspace()));
+  layout();
+  publish(persist);
+}
+
+function releaseTabView(id) {
   const view = views.get(id);
-  if (view) {
-    views.delete(id);
-    if (visible === view) {
-      win.contentView.removeChildView(view);
-      visible = undefined;
-    }
-    view.webContents.close();
-  }
+  views.delete(id);
+  if (view && visible === view) attach(undefined);
+  return view;
+}
+
+function closeTabView(id) {
+  const view = releaseTabView(id);
+  if (view) closeContents(view.webContents).catch(() => {});
+}
+
+function removeTab(workspace, id) {
   const index = workspace.tabs.findIndex(tab => tab.id === id);
   workspace.tabs.splice(index, 1);
   if (!workspace.tabs.length) workspace.tabs.push(newTab());
   if (workspace.active === id) workspace.active = workspace.tabs[Math.max(0, index - 1)].id;
+}
+
+async function retireWorkspace(workspace, deleting) {
+  const { id } = workspace;
+  let pendingDeletion = workspace.deleting;
+  workspaceChanges.add(id);
+  try {
+    if (deleting) {
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'warning',
+        message: 'Delete workspace ' + workspace.name + '?',
+        detail: 'This removes its tabs, sign-in sessions and other site data.',
+        buttons: ['Cancel', 'Delete'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (response !== 1 || win.isDestroyed() || !state.workspaces.includes(workspace)
+          || !canRun(state, 'deleteWorkspace', id)) return false;
+    }
+
+    const updated = { ...workspace, archived: true, deleting };
+    const workspaces = state.workspaces.map(candidate => candidate === workspace ? updated : candidate);
+    const active = state.active === id ? workspaces.find(usableWorkspace).id : state.active;
+    // Record pending deletion before touching Chromium data.
+    save({ ...state, active, workspaces }, deleting);
+    pendingDeletion = deleting;
+    Object.assign(workspace, updated);
+    state.active = active;
+
+    for (const tab of workspace.tabs) {
+      releaseTabView(tab.id);
+      resetTab(tab);
+    }
+    show();
+    // Include detached tabs, descendants and any child delivered while closing its opener.
+    while (workspaceContents.has(id)) {
+      const closed = await Promise.allSettled([...workspaceContents.get(id)].map(closeContents));
+      if (closed.some(result => result.status === 'rejected')) return false;
+    }
+    if (!deleting) return true;
+
+    const partition = workspaceSession(workspace);
+    await partition.clearData();
+    await partition.clearAuthCache();
+    await partition.closeAllConnections();
+    if (!state.workspaces.includes(workspace) || !workspace.deleting) return false;
+    const next = { ...state, workspaces: state.workspaces.filter(candidate => candidate !== workspace) };
+    save(next, true);
+    state = next;
+    workspaceSessions.delete(id);
+    publish(false);
+    return true;
+  } catch {
+    if (deleting && !pendingDeletion) throw new Error('Unable to delete workspace.');
+    return false;
+  } finally {
+    workspaceChanges.delete(id);
+  }
 }
 
 function openTabMenu(workspace, id) {
@@ -295,11 +420,21 @@ function openTabMenu(workspace, id) {
       },
     };
   }
+  const destinations = state.workspaces.filter(target => target !== workspace && usableWorkspace(target));
+  const submenu = destinations.map(target => ({
+    label: target.name,
+    enabled: canRun(state, 'moveToWorkspace', { id, workspaceId: target.id }),
+    click() {
+      if (win.isDestroyed() || currentWorkspace() !== workspace) return;
+      perform('moveToWorkspace', { id, workspaceId: target.id });
+    },
+  }));
   Menu.buildFromTemplate([
     item(pinned ? 'Unpin tab' : 'Pin tab', 'pin'),
     item('Duplicate tab', 'duplicate'),
     item('Move left', 'move', -1),
     item('Move right', 'move', 1),
+    { label: 'Move to workspace', enabled: submenu.length > 0, submenu },
     { type: 'separator' },
     item('Close tab', 'close'),
   ]).popup({ window: win });
@@ -313,6 +448,15 @@ function command(event, name, arg) {
   return perform(name, arg);
 }
 
+function commitWorkspace(workspace, updated) {
+  const workspaces = state.workspaces.map(candidate => candidate === workspace ? updated : candidate);
+  if (!trySave({ ...state, workspaces })) return false;
+  Object.assign(workspace, updated);
+  if (updated.label === undefined) delete workspace.label;
+  publish(false);
+  return true;
+}
+
 function perform(name, arg) {
   if (!canRun(state, name, arg)) return false;
 
@@ -320,14 +464,38 @@ function perform(name, arg) {
   switch (name) {
     case 'get':
       return state;
+    case 'manage':
+      managing = arg;
+      show();
+      return true;
     case 'workspace':
-      state.active = arg;
-      break;
     case 'create': {
-      const created = newWorkspace(arg.trim());
-      state.workspaces.push(created);
-      state.active = created.id;
-      break;
+      const created = name === 'create' ? newWorkspace(arg.trim(), state.workspaces.length) : null;
+      const next = created
+        ? { ...state, active: created.id, workspaces: [...state.workspaces, created] }
+        : { ...state, active: arg };
+      if (!trySave(next)) return false;
+      state = next;
+      show();
+      return true;
+    }
+    case 'updateWorkspace': {
+      const target = state.workspaces.find(candidate => candidate.id === arg.id);
+      if (workspaceChanges.has(target.id)) return false;
+      return commitWorkspace(target, {
+        ...target, name: arg.name.trim(), color: arg.color, label: arg.label?.trim() || undefined,
+      });
+    }
+    case 'archiveWorkspace':
+    case 'deleteWorkspace': {
+      if (workspaceChanges.has(arg)) return false;
+      const target = state.workspaces.find(candidate => candidate.id === arg);
+      return retireWorkspace(target, name === 'deleteWorkspace');
+    }
+    case 'restoreWorkspace': {
+      if (workspaceChanges.has(arg)) return false;
+      const target = state.workspaces.find(candidate => candidate.id === arg);
+      return commitWorkspace(target, { ...target, archived: false });
     }
     case 'tab': {
       const tab = newTab();
@@ -339,7 +507,8 @@ function perform(name, arg) {
       workspace.active = arg;
       break;
     case 'close':
-      closeTab(workspace, arg);
+      closeTabView(arg);
+      removeTab(workspace, arg);
       break;
     case 'pin': {
       const index = workspace.tabs.findIndex(tab => tab.id === arg);
@@ -363,6 +532,27 @@ function perform(name, arg) {
       workspace.tabs.splice(arg.toIndex, 0, tab);
       break;
     }
+    case 'moveToWorkspace': {
+      const source = workspace.tabs.find(tab => tab.id === arg.id);
+      const target = state.workspaces.find(candidate => candidate.id === arg.workspaceId);
+      const url = reopenURL(source.url);
+      const tab = { ...newTab(), url, title: tabTitle(url) };
+      const remaining = { ...workspace, tabs: [...workspace.tabs] };
+      removeTab(remaining, source.id);
+      const destination = { ...target, tabs: [...target.tabs, tab], active: tab.id };
+      const workspaces = state.workspaces.map(candidate => {
+        if (candidate === workspace) return remaining;
+        if (candidate === target) return destination;
+        return candidate;
+      });
+      if (!trySave({ ...state, active: target.id, workspaces })) return false;
+      Object.assign(workspace, remaining);
+      Object.assign(target, destination);
+      state.active = target.id;
+      closeTabView(source.id);
+      show();
+      return true;
+    }
     case 'tabMenu':
       openTabMenu(workspace, arg);
       return true;
@@ -375,7 +565,7 @@ function perform(name, arg) {
       if (!url) return false;
       const contents = activeView(workspace).webContents;
       contents.loadURL(url).catch(() => {});
-      contents.focus();
+      if (!managing) contents.focus();
       return true;
     }
     case 'back':
@@ -403,11 +593,12 @@ function perform(name, arg) {
       return true;
     }
   }
-  show();
+  show(true);
   return true;
 }
 
-app.whenReady().then(() => {
+async function start() {
+  await app.whenReady();
   stateFile = path.join(app.getPath('userData'), 'workspaces.json');
   state = readState();
   if (!state) {
@@ -421,9 +612,7 @@ app.whenReady().then(() => {
   }
   save();
   for (const workspace of state.workspaces) {
-    for (const tab of workspace.tabs) {
-      Object.assign(tab, { loading: false, canGoBack: false, canGoForward: false, error: null });
-    }
+    for (const tab of workspace.tabs) resetTab(tab);
   }
   const windows = process.platform === 'win32';
   if (windows) Menu.setApplicationMenu(null);
@@ -434,6 +623,7 @@ app.whenReady().then(() => {
     minHeight: 420,
     backgroundColor: '#101014',
     ...(windows && {
+      icon: path.join(__dirname, 'brand', 'omnid-mark.png'),
       titleBarStyle: 'hidden',
       titleBarOverlay: { height: 46, color: '#101014', symbolColor: '#ececf5' },
       autoHideMenuBar: true,
@@ -444,16 +634,22 @@ app.whenReady().then(() => {
   win.webContents.on('will-navigate', event => event.preventDefault());
   bindShortcuts(win.webContents);
   ipcMain.handle('command', command);
-  win.webContents.once('did-finish-load', show);
+  win.webContents.once('did-finish-load', () => show());
   win.loadFile(chromeFile);
   win.on('resize', layout);
   win.on('closed', () => {
-    for (const view of views.values()) {
-      if (!view.webContents.isDestroyed()) view.webContents.close();
+    for (const owned of workspaceContents.values()) {
+      for (const contents of owned) closeContents(contents).catch(() => {});
     }
   });
-}).catch(() => {
-  console.error('Unable to start Identity Browser.');
+}
+
+if (!app.hasSingleInstanceLock() && !app.requestSingleInstanceLock()) {
   app.quit();
-});
-app.on('window-all-closed', () => app.quit());
+} else {
+  start().catch(() => {
+    console.error('Unable to start Identity Browser.');
+    app.quit();
+  });
+  app.on('window-all-closed', () => app.quit());
+}

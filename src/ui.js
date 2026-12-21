@@ -8,8 +8,17 @@ const list = $('tab-list');
 let current;
 let workspace;
 let drag;
+let spaceSignature;
+const initials = name => Array.from(name).slice(0, 2).join('').toUpperCase();
 
 function icon(name) {
+  if (name === 'brand') {
+    const mark = document.createElement('img');
+    mark.src = 'brand/omnid-mark.png';
+    mark.alt = '';
+    mark.draggable = false;
+    return mark;
+  }
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   const use = document.createElementNS(svg.namespaceURI, 'use');
   use.setAttribute('href', '#' + name);
@@ -52,7 +61,8 @@ function renderSpaces(spaces) {
   rail.replaceChildren();
   for (const space of spaces) {
     const choice = button('workspace-' + space.id, space.name, () => call('workspace', space.id));
-    choice.textContent = Array.from(space.name).slice(0, 2).join('').toUpperCase();
+    choice.textContent = initials(space.name);
+    choice.dataset.color = space.color || 'rose';
     if (space.id === workspace.id) {
       choice.className = 'active';
       choice.setAttribute('aria-current', 'true');
@@ -204,10 +214,15 @@ function render(state) {
   const switchedWorkspace = workspace?.id !== next.id;
   workspace = next;
   current = tab;
-  if (switchedWorkspace) {
-    renderSpaces(state.workspaces);
+  const spaces = state.workspaces.filter(w => !w.archived && !w.deleting);
+  const signature = JSON.stringify(spaces.map(w => [w.id, w.name, w.color]));
+  if (switchedWorkspace || spaceSignature !== signature) {
+    spaceSignature = signature;
+    renderSpaces(spaces);
+    $('workspace-label').dataset.color = next.color || 'rose';
     $('workspace-label').textContent = next.name;
-    $('workspace-label').title = next.name;
+    $('workspace-label').title = 'Manage workspaces · ' + next.name;
+    $('workspace-label').setAttribute('aria-label', 'Manage workspaces, current workspace ' + next.name);
     $('workspace-' + next.id).scrollIntoView({ block: 'nearest' });
   }
   if (switched) {
@@ -260,6 +275,7 @@ async function navigate(input) {
   }
 }
 
+createWorkspaceManager(call);
 window.browser.subscribe(render);
 window.browser.onFocusAddress(focusAddress);
 call('get').then(render);

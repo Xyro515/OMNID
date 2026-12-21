@@ -11,8 +11,12 @@ async function run() {
   assert.ok(path.isAbsolute(electron) && fs.existsSync(electron), 'Missing Electron executable')
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-smoke-'))
   const tabs = process.argv.includes('--tabs')
+  const workspaces = process.argv.includes('--workspaces')
   let offline = true
   const server = http.createServer((req, res) => {
+    if (workspaces && req.url === '/moved' && !req.headers.referer) {
+      res.setHeader('X-Workspace-Fixture', 'fresh')
+    }
     if (req.url === '/slow') return
     if (req.url === '/fail' && offline) {
       res.writeHead(200, { 'Content-Length': '20' })
@@ -25,7 +29,8 @@ async function run() {
       'Cache-Control': 'no-store',
       'Content-Security-Policy': "default-src 'none'"
     })
-    res.end('<!doctype html><title>Phase 00 fixture</title><p>Local test page</p>')
+    const title = workspaces && res.hasHeader('X-Workspace-Fixture') ? 'Fresh request' : 'Phase 00 fixture'
+    res.end('<!doctype html><title>' + title + '</title><p>Local test page</p>')
   })
   try {
     await new Promise((resolve, reject) => {
@@ -33,8 +38,9 @@ async function run() {
       server.listen(0, '127.0.0.1', resolve)
     })
     const origin = 'http://127.0.0.1:' + server.address().port
-    const driver = tabs ? 'phase01-driver.cjs' : 'electron-driver.cjs'
-    for (const step of tabs ? ['tabs', 'restore-tabs'] : ['seed', 'restart']) {
+    const [driver, ...steps] = workspaces ? ['phase02-driver.cjs', 'archive', 'delete', 'verify']
+      : tabs ? ['phase01-driver.cjs', 'tabs', 'restore-tabs'] : ['electron-driver.cjs', 'seed', 'restart']
+    for (const step of steps) {
       const child = spawn(electron, [
         '--user-data-dir=' + profile, '--disable-background-networking',
         path.join(__dirname, driver), '--', origin, step, profile
@@ -61,7 +67,7 @@ async function run() {
 
 run().catch(error => {
   console.error(error.code === 'MODULE_NOT_FOUND'
-    ? 'Electron is not installed locally. Phase 00 runtime checks did not run.'
+    ? 'Electron is not installed locally. Electron runtime checks did not run.'
     : error.message)
   process.exitCode = 1
 })

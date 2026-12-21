@@ -9,7 +9,8 @@
     "test": "node --test tests/core.test.cjs tests/auth-launcher.test.cjs",
     "test:renderer": "node tests/renderer.cjs",
     "test:electron": "node tests/electron-smoke.cjs",
-    "test:tabs": "node tests/electron-smoke.cjs --tabs"
+    "test:tabs": "node tests/electron-smoke.cjs --tabs",
+    "test:workspaces": "node tests/electron-smoke.cjs --workspaces"
   },
   "devDependencies": {
     "electron": "45.8.2"

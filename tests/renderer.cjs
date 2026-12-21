@@ -20,10 +20,16 @@ function fixture() {
   ] }
   window.prompt = () => { throw Error('prompt unavailable') }
   const commands = []
+  let deleteResult = 'cancel'
   window.browser = {
     command: async (cmd, arg) => {
       if (cmd === 'get') return state
       commands.push([cmd, arg])
+      if (cmd === 'deleteWorkspace') {
+        if (deleteResult === 'disk-error') throw Error('synthetic write failure')
+        if (deleteResult === 'pending') state.workspaces.find(w => w.id === arg).deleting = true
+        return false
+      }
       return true
     },
     subscribe: callback => { window.publish = callback },
@@ -32,6 +38,13 @@ function fixture() {
   window.addEventListener('load', async () => {
     const find = selector => document.querySelector(selector)
     const click = selector => find(selector).click()
+    const managerReady = async condition => {
+      for (let i = 0; i < 20; i++) {
+        await Promise.resolve()
+        if (condition() && !find('#workspace-manager').hasAttribute('aria-busy')) return
+      }
+      throw Error('manager did not settle')
+    }
     const check = (condition, message) => { if (!condition) throw Error(message) }
     const issued = (cmd, value) => check(commands.some(([c, v]) => c === cmd && v === value), cmd)
     try {
@@ -122,6 +135,48 @@ function fixture() {
       window.publish(structuredClone(state))
       check(document.activeElement === backgroundClose, 'loading changed focused button')
       check(backgroundClose.getBoundingClientRect().left >= strip.left - 1, 'loading hid focused button')
+      check(find('.logo img')?.naturalWidth === 1024, 'missing brand mark')
+      check(find('.wordmark')?.naturalWidth === 1024, 'missing primary logo')
+      check(find('#tab-extra0 img')?.getAttribute('src') === 'brand/omnid-mark.png', 'missing new tab logo')
+      click('#manage-workspaces')
+      await managerReady(() => find('#workspace-manager').open)
+      const manager = find('#workspace-manager')
+      check(manager?.open && manager.getBoundingClientRect().top >= 46, 'manager hidden or under caption')
+      check(manager.scrollWidth <= manager.clientWidth, 'manager horizontal overflow')
+      check(find('#manager-close').getBoundingClientRect().right <= innerWidth, 'manager close clipped')
+      issued('manage', true)
+      click('#manage-a')
+      find('#edit-name').value = 'Studio'
+      find('#edit-label').value = 'Desk'
+      click('#colors [value="teal"]')
+      find('#workspace-details').requestSubmit()
+      await managerReady(() => find('#manager-message').textContent.length)
+      check(commands.some(([cmd, arg]) => cmd === 'updateWorkspace' && arg.id === 'a'
+        && arg.name === 'Studio' && arg.label === 'Desk' && arg.color === 'teal'), 'workspace edit')
+      click('#manager-close')
+      await managerReady(() => !manager.open)
+      issued('manage', false)
+      check(!manager.open && document.activeElement.id === 'manage-workspaces', 'manager focus return')
+      Object.assign(active, { name: 'Updated', color: 'teal' })
+      state.workspaces[0].archived = true
+      window.publish(structuredClone(state))
+      check(!find('#workspace-a') && find('#workspace-label').textContent === 'Updated', 'stale workspace rail')
+      click('#workspace-label')
+      await managerReady(() => manager.open)
+      check(find('#archive-workspace').disabled && find('#delete-workspace').disabled, 'last active guard')
+      click('#manage-a')
+      check(find('#archive-workspace').textContent === 'Restore', 'missing restore')
+      const remove = async result => {
+        deleteResult = result
+        click('#delete-workspace')
+        await managerReady(() => find('#manager-message').textContent.length)
+        return find('#manager-message').textContent
+      }
+      check((await remove('cancel')) === 'Deletion cancelled.', 'native cancel')
+      check((await remove('disk-error')).includes('Deletion failed'), 'write failure was not reported')
+      check(!find('#workspace-details').hidden, 'write failure removed intact workspace')
+      check((await remove('pending')).includes('Retry deletion'), 'no pending deletion message')
+      check(find('#workspace-details').hidden && find('#archive-workspace').hidden, 'pending deletion was usable')
       document.body.dataset.result = 'pass'
     } catch (error) {
       document.body.dataset.result = error.message
@@ -132,7 +187,8 @@ function fixture() {
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-renderer-'))
 try {
   const src = path.join(__dirname, '../src')
-  for (const file of ['style.css', 'ui.js', 'landscape.js']) fs.copyFileSync(path.join(src, file), path.join(root, file))
+  fs.cpSync(path.join(src, 'brand'), path.join(root, 'brand'), { recursive: true })
+  for (const file of ['style.css', 'ui.js', 'landscape.js', 'manager.css', 'manager.js']) fs.copyFileSync(path.join(src, file), path.join(root, file))
   const html = fs.readFileSync(path.join(src, 'index.html'), 'utf8')
   const index = path.join(root, 'index.html')
   fs.writeFileSync(index, html.replace('<script src="ui.js">', '<script src="fixture.js"></script><script src="ui.js">'))

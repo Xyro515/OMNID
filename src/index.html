@@ -4,11 +4,13 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <link rel="stylesheet" href="style.css">
-  <title>Identity Browser</title>
+  <title>OMNID Web Browser</title>
+  <link rel="icon" href="brand/omnid-mark.png">
+  <link rel="stylesheet" href="manager.css">
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-    <symbol id="brand" viewBox="0 0 32 32"><path fill="currentColor" stroke="none" d="M9 3h20l-3 5H6zm3 8h8l-4 10H8zM6 24h20l-3 5H3z"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
     <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></symbol>
     <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
@@ -23,8 +25,14 @@
     <symbol id="keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M9 15h6"/></symbol>
   </svg>
   <aside aria-label="Workspaces">
-    <div class="logo" title="Identity Browser"><svg aria-hidden="true"><use href="#brand"/></svg></div>
+    <div class="logo" title="OMNID Web Browser"><img src="brand/omnid-mark.png" alt="OMNID" draggable="false"></div>
     <div id="spaces"></div>
+    <button id="manage-workspaces" title="Manage workspaces" aria-label="Manage workspaces" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+        <rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/>
+        <rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>
+      </svg>
+    </button>
   </aside>
   <header>
     <div id="tabs">
@@ -40,7 +48,7 @@
         <input id="address" aria-label="Search or enter URL" placeholder="Search or enter URL" autocomplete="off" spellcheck="false" maxlength="8191">
         <button aria-label="Go" title="Go"><svg class="flip"><use href="#arrow"/></svg></button>
       </div>
-      <span id="workspace-label"></span>
+      <button type="button" id="workspace-label" aria-haspopup="dialog"></button>
       <button type="button" id="tab-actions" aria-label="Tab options" title="Tab options"><svg><use href="#dots"/></svg></button>
     </form>
     <form id="workspace-form" hidden>
@@ -118,6 +126,44 @@
     </dl>
   </dialog>
   <script src="landscape.js"></script>
+  <dialog id="workspace-manager" aria-labelledby="manager-heading">
+    <section class="collection">
+      <img class="wordmark" src="brand/omnid-primary.png" alt="OMNID Web Browser. Every identity. One browser." draggable="false">
+      <div class="collection-title">
+        <h2 id="manager-heading">Workspaces</h2>
+        <button id="manager-new" title="New workspace" aria-label="New workspace"><svg><use href="#plus"/></svg></button>
+      </div>
+      <div id="workspace-list" role="group" aria-label="All workspaces"></div>
+    </section>
+    <section class="workspace-detail">
+      <div class="detail-heading">
+        <span id="manager-badge" aria-hidden="true"></span>
+        <div><h2 id="manager-title"></h2><div id="manager-summary"></div></div>
+        <button id="manager-close" aria-label="Close workspace manager" title="Close (Esc)"><svg><use href="#cross"/></svg></button>
+      </div>
+      <div class="detail-scroll">
+        <form id="workspace-details">
+          <label for="edit-name">Workspace name</label>
+          <input id="edit-name" maxlength="40" autocomplete="off" required>
+          <fieldset id="colors"><legend>Workspace color</legend></fieldset>
+          <label for="edit-label">Account label <span>Optional</span></label>
+          <input id="edit-label" maxlength="80" aria-describedby="label-hint" autocomplete="off" spellcheck="false" placeholder="e.g. Studio account">
+          <p id="label-hint">Saved as plain text on this device. This label doesn't verify your Google account.</p>
+          <div class="detail-actions">
+            <button id="save-workspace" class="primary">Save changes</button>
+            <button id="switch-workspace" type="button">Switch to workspace</button>
+          </div>
+        </form>
+        <p id="manager-message" role="status" aria-live="polite"></p>
+      </div>
+      <div class="lifecycle">
+        <p id="lifecycle-info"></p>
+        <button id="archive-workspace">Archive</button>
+        <button id="delete-workspace">Delete…</button>
+      </div>
+    </section>
+  </dialog>
+  <script src="manager.js"></script>
   <script src="ui.js"></script>
 </body>
 </html>

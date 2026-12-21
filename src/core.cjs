@@ -5,8 +5,9 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const localHost = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?=[:/?#]|$)/i;
 const host = /^(?:[a-z\d-]+\.)+[a-z\d-]+(?=[:/?#]|$)/i;
 const hostPort = /^(?:localhost|(?:[a-z\d-]+\.)+[a-z\d-]+|\[[a-f\d:]+\]):\d+(?=[/?#]|$)/i;
-const noArgument = new Set(['get', 'tab', 'back', 'forward', 'reload', 'stop']);
+const noArgument = new Set(['tab', 'back', 'forward', 'reload', 'stop']);
 const tabCommand = new Set(['select', 'close', 'pin', 'duplicate', 'tabMenu']);
+const workspaceColors = ['rose', 'violet', 'teal', 'blue', 'amber', 'lime'];
 const searchEngines = new Map([
   ['google', 'https://www.google.com/search?q='],
   ['duckduckgo', 'https://duckduckgo.com/?q='],
@@ -39,13 +40,24 @@ function newTab() {
   return { id: randomUUID(), url: blankURL, title: 'New tab' };
 }
 
-function newWorkspace(name) {
+function newWorkspace(name, index = 0) {
   const tab = newTab();
-  return { id: randomUUID(), name, active: tab.id, tabs: [tab] };
+  return {
+    id: randomUUID(), name, color: workspaceColors[index % workspaceColors.length],
+    archived: false, deleting: false, active: tab.id, tabs: [tab],
+  };
 }
 
 function workspaceName(value) {
   return typeof value === 'string' && value.length <= 40 && Boolean(value.trim());
+}
+
+function workspaceLabel(value) {
+  return typeof value === 'string' && value.length <= 80;
+}
+
+function usableWorkspace(workspace) {
+  return Boolean(workspace && !workspace.archived && !workspace.deleting);
 }
 
 function ordinaryPath(origin, pathname) {
@@ -59,6 +71,13 @@ function ordinaryPath(origin, pathname) {
   if (decoded.startsWith('//') || /[%\\\p{Cc}]/u.test(decoded) || sensitiveRoute.test(decoded)) return false;
   const roundTrip = URL.parse(pathname, origin);
   return roundTrip?.href === origin + pathname && roundTrip.pathname === pathname;
+}
+
+function reopenURL(value) {
+  const safe = pageURL(value);
+  if (!safe || safe === blankURL) return safe;
+  const { origin, pathname } = new URL(safe);
+  return origin + (ordinaryPath(origin, pathname) ? pathname : '/');
 }
 
 function protectPath(url, storage) {
@@ -91,8 +110,12 @@ function mapTabs(state, transform) {
   return {
     active: state.active,
     searchEngine: searchEngines.has(state.searchEngine) ? state.searchEngine : 'google',
-    workspaces: state.workspaces.map(({ id, name, active, tabs }) => ({
+    workspaces: state.workspaces.map(({ id, name, color, label, archived, deleting, active, tabs }, index) => ({
       id, name, active,
+      color: workspaceColors.includes(color) ? color : workspaceColors[index % workspaceColors.length],
+      ...(workspaceLabel(label) && label.trim() ? { label: label.trim() } : {}),
+      archived: archived === true || deleting === true,
+      deleting: deleting === true,
       tabs: tabs.map(tab => {
         const safe = pageURL(tab.url);
         const mapped = !safe || safe === blankURL
@@ -136,6 +159,11 @@ function restore(value, storage) {
     url: restorePath(url.origin, tab.pathCiphertext, storage),
     title: url.host,
   }));
+  const firstUsable = state.workspaces.find(usableWorkspace);
+  if (!firstUsable) return null;
+  if (!usableWorkspace(state.workspaces.find(workspace => workspace.id === state.active))) {
+    state.active = firstUsable.id;
+  }
   for (const workspace of state.workspaces) {
     workspace.tabs.sort((first, second) => Number(Boolean(second.pinned)) - Number(Boolean(first.pinned)));
   }
@@ -147,14 +175,34 @@ function pinnedCount(workspace) {
 }
 
 function canRun(state, command, arg) {
-  if (noArgument.has(command)) return arg === undefined;
+  if (command === 'get') return arg === undefined;
+  if (command === 'manage') return typeof arg === 'boolean';
   if (command === 'create') return workspaceName(arg);
-  if (command === 'navigate') return typeof arg === 'string' && arg.length < 8192;
   if (command === 'searchEngine') return searchEngines.has(arg);
-  if (command === 'workspace') return state.workspaces.some(workspace => workspace.id === arg);
+  if (command === 'workspace') return state.workspaces.some(workspace => workspace.id === arg && usableWorkspace(workspace));
+  if (command === 'archiveWorkspace' || command === 'restoreWorkspace' || command === 'deleteWorkspace') {
+    const target = state.workspaces.find(workspace => workspace.id === arg);
+    if (!target) return false;
+    if (command === 'restoreWorkspace') return target.archived === true && !target.deleting;
+    if (!usableWorkspace(target)) return command === 'deleteWorkspace';
+    return state.workspaces.some(workspace => workspace !== target && usableWorkspace(workspace));
+  }
+  const objectArg = arg && typeof arg === 'object' && !Array.isArray(arg);
+  if (command === 'updateWorkspace') {
+    return Boolean(objectArg && workspaceName(arg.name) && workspaceColors.includes(arg.color)
+      && (arg.label === undefined || workspaceLabel(arg.label))
+      && state.workspaces.some(workspace => workspace.id === arg.id && !workspace.deleting));
+  }
   const workspace = state.workspaces.find(workspace => workspace.id === state.active);
+  if (!usableWorkspace(workspace)) return false;
+  if (noArgument.has(command)) return arg === undefined;
+  if (command === 'navigate') return typeof arg === 'string' && arg.length < 8192;
   if (tabCommand.has(command)) return workspace.tabs.some(tab => tab.id === arg);
-  if (command === 'move' && arg && typeof arg === 'object' && !Array.isArray(arg)) {
+  if (command === 'moveToWorkspace' && objectArg) {
+    return workspace.tabs.some(tab => tab.id === arg.id && reopenURL(tab.url))
+      && state.workspaces.some(target => target.id === arg.workspaceId && target !== workspace && usableWorkspace(target));
+  }
+  if (command === 'move' && objectArg) {
     const { id, toIndex } = arg;
     if (!Number.isInteger(toIndex) || toIndex < 0 || toIndex >= workspace.tabs.length) return false;
     const tab = workspace.tabs.find(candidate => candidate.id === id);
@@ -163,4 +211,4 @@ function canRun(state, command, arg) {
   return false;
 }
 
-module.exports = { address, canRun, newTab, newWorkspace, pageURL, pinnedCount, restore, snapshot };
+module.exports = { address, canRun, newTab, newWorkspace, pageURL, pinnedCount, reopenURL, restore, snapshot, usableWorkspace };

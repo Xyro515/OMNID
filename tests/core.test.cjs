@@ -162,7 +162,7 @@ test('restore falls back to the saved origin for legacy, unavailable or malforme
   assert.equal(restore(state, { ...available, decryptString: () => '/docs' }).workspaces[1].tabs[0].url, origin);
 });
 
-async function startWithState(raw) {
+async function startWithState(raw, { confirm, clearData, rename, locked = false, alreadyOwnsLock = false } = {}) {
   const app = new EventEmitter();
   let quit = false;
   let error;
@@ -173,6 +173,9 @@ async function startWithState(raw) {
   let menu;
   let savedRaw = raw;
   let temporaryRaw;
+  const partitions = new Map();
+  const cleanup = [];
+  let lockRequests = 0;
   class Contents extends EventEmitter {
     url = '';
     requests = [];
@@ -190,7 +193,12 @@ async function startWithState(raw) {
       return Promise.resolve();
     }
     stop() { this.stopped = true; }
-    close() {}
+    isDestroyed() { return Boolean(this.destroyed); }
+    close() {
+      if (this.destroyed) return;
+      this.destroyed = true;
+      this.emit('destroyed');
+    }
   }
   class Window extends EventEmitter {
     constructor(options) {
@@ -215,7 +223,10 @@ async function startWithState(raw) {
     focus() {}
   }
   class TabView {
-    constructor() { this.webContents = new Contents(); }
+    constructor({ webPreferences }) {
+      this.webContents = new Contents();
+      this.webContents.session = webPreferences.session;
+    }
     setBounds(bounds) { this.bounds = bounds; }
     setVisible(value) { this.visible = value; }
     getVisible() { return this.visible; }
@@ -223,6 +234,11 @@ async function startWithState(raw) {
   app.getPath = () => __dirname;
   app.whenReady = () => Promise.resolve();
   app.quit = () => { quit = true; };
+  app.hasSingleInstanceLock = () => alreadyOwnsLock;
+  app.requestSingleInstanceLock = () => {
+    lockRequests++;
+    return !locked;
+  };
   const electron = {
     app,
     BrowserWindow: Window,
@@ -231,14 +247,27 @@ async function startWithState(raw) {
       setApplicationMenu() {},
       buildFromTemplate: items => ({ popup: () => { menu = items; } }),
     },
-    dialog: { showErrorBox: (...message) => { error = message.join(' '); } },
+    dialog: {
+      showErrorBox: (...message) => { error = message.join(' '); },
+      showMessageBox: confirm,
+    },
     ipcMain: { handle: (_channel, handler) => { command = handler; } },
-    session: { fromPartition: () => ({
-      setPermissionRequestHandler() {},
-      setPermissionCheckHandler() {},
-      setDevicePermissionHandler() {},
-      setDisplayMediaRequestHandler() {},
-    }) },
+    session: {
+      fromPartition(id) {
+        if (!partitions.has(id)) {
+          partitions.set(id, {
+            setPermissionRequestHandler() {},
+            setPermissionCheckHandler() {},
+            setDevicePermissionHandler() {},
+            setDisplayMediaRequestHandler() {},
+            async clearData() { cleanup.push(['data', id]); await clearData?.(); },
+            async clearAuthCache() { cleanup.push(['auth', id]); },
+            async closeAllConnections() { cleanup.push(['connections', id]); },
+          });
+        }
+        return partitions.get(id);
+      },
+    },
   };
   const mockedFS = {
     readFileSync: () => savedRaw,
@@ -248,6 +277,7 @@ async function startWithState(raw) {
     },
     renameSync: (from, to) => {
       writes.push(from, to);
+      rename?.(JSON.parse(temporaryRaw));
       savedRaw = temporaryRaw;
     },
   };
@@ -256,7 +286,8 @@ async function startWithState(raw) {
   const fromMain = require('node:module').createRequire(file);
   load(name => ({ electron, 'node:fs': mockedFS })[name] ?? fromMain(name), require('node:path').dirname(file));
   await new Promise(resolve => setImmediate(resolve));
-  return { win, quit, error, visible, writes, command, getMenu: () => menu, getSavedRaw: () => savedRaw };
+  return { win, quit, error, visible, writes, command, partitions, cleanup, lockRequests,
+    getMenu: () => menu, getSavedRaw: () => savedRaw };
 }
 
 test('invalid state startup leaves the original untouched and shows native recovery instructions', async () => {
@@ -278,6 +309,7 @@ test('Ctrl+L focuses the shell only from the shell and the currently visible tab
   const [first] = visible;
   const popup = new win.webContents.constructor();
   const nested = new win.webContents.constructor();
+  popup.session = nested.session = first.webContents.session;
   first.webContents.emit('did-create-window', { webContents: popup });
   popup.emit('did-create-window', { webContents: nested });
   assert.equal(nested.open({ url: 'https://example.test/' }).action, 'allow');
@@ -344,6 +376,301 @@ test('commands validate types and restrict tab IDs to the active workspace', () 
   assert.equal(canRun(state, 'get'), true);
   assert.equal(canRun(state, 'back', 'unexpected'), false);
   assert.equal(canRun(state, 'unknown', work.active), false);
+});
+
+test('workspace lifecycle commands restrict availability and tab ownership', () => {
+  const state = exampleState();
+  const [personal, work] = state.workspaces;
+  const move = { id: work.active, workspaceId: personal.id };
+  assert.equal(canRun(state, 'archiveWorkspace', work.id), true);
+  assert.equal(canRun(state, 'moveToWorkspace', move), true);
+  assert.equal(canRun(state, 'moveToWorkspace', { ...move, id: personal.active }), false);
+  assert.equal(canRun(state, 'moveToWorkspace', { ...move, workspaceId: work.id }), false);
+  assert.equal(canRun(state, 'updateWorkspace', { id: work.id, name: 'Focus', color: 'teal' }), true);
+  assert.equal(canRun(state, 'updateWorkspace',
+    { id: work.id, name: 'Focus', color: 'teal', label: 'a'.repeat(81) }), false);
+  assert.equal(canRun(state, 'updateWorkspace', { id: work.id, name: 'Focus', color: 'invalid' }), false);
+  assert.equal(canRun(state, 'manage', true), true);
+  assert.equal(canRun(state, 'manage', 'true'), false);
+
+  personal.archived = true;
+  assert.equal(canRun(state, 'workspace', personal.id), false);
+  assert.equal(canRun(state, 'archiveWorkspace', work.id), false);
+  assert.equal(canRun(state, 'deleteWorkspace', work.id), false);
+  assert.equal(canRun(state, 'moveToWorkspace', move), false);
+  assert.equal(canRun(state, 'restoreWorkspace', personal.id), true);
+  personal.deleting = true;
+  assert.equal(canRun(state, 'restoreWorkspace', personal.id), false);
+  assert.equal(canRun(state, 'deleteWorkspace', personal.id), true);
+});
+
+test('restoration migrates legacy colors and keeps pending deletion unavailable', () => {
+  const state = exampleState();
+  for (const workspace of state.workspaces) {
+    delete workspace.color;
+    delete workspace.archived;
+    delete workspace.deleting;
+  }
+  const migrated = restore(state);
+  assert.deepEqual(migrated.workspaces.map(({ color, archived, deleting }) => [color, archived, deleting]),
+    [['rose', false, false], ['violet', false, false]]);
+  const [personal, work] = migrated.workspaces;
+  Object.assign(work, { color: 'lime', label: 'Work nickname', deleting: true });
+  const saved = snapshot(migrated);
+  const recovered = restore(saved);
+  assert.equal(recovered.active, personal.id);
+  assert.deepEqual(recovered.workspaces[1],
+    { ...work, archived: true });
+});
+
+test('the manager detaches pages while IPC remains usable and moves reopen in the destination', async () => {
+  const initial = exampleState();
+  const [personal, work] = initial.workspaces;
+  const { win, command, visible, getSavedRaw, partitions } = await startWithState(JSON.stringify(initial));
+  const event = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
+  const run = (name, arg) => command(event, name, arg);
+  const [source] = visible;
+  const target = 'https://example.test/reports?secret-query#secret-fragment';
+  source.webContents.emit('did-navigate', {}, target);
+  assert.equal(run('pin', work.active), true);
+  assert.equal(run('manage', true), true);
+  assert.equal(visible.size, 0);
+  win.webContents.emit('before-input-event', { preventDefault: assert.fail },
+    { type: 'keyDown', control: true, key: 'w' });
+  assert.equal(run('moveToWorkspace', { id: work.active, workspaceId: personal.id }), true);
+  assert.equal(visible.size, 0);
+  assert.equal(source.webContents.isDestroyed(), true);
+  const state = run('get');
+  assert.equal(state.active, personal.id);
+  const moved = state.workspaces[0].tabs.at(-1);
+  assert.notEqual(moved.id, work.active);
+  assert.equal(moved.url, 'https://example.test/reports');
+  assert.equal(moved.pinned, undefined);
+  assert.equal(state.workspaces[1].tabs[0].url, 'about:blank');
+  assert.equal(run('manage', false), true);
+  const [destination] = visible;
+  assert.equal(destination.webContents.requests.at(-1), moved.url);
+  assert.equal(destination.webContents.session, partitions.get('persist:workspace-' + personal.id));
+  assert.equal(destination.webContents.navigationHistory.canGoBack(), false);
+  assert.doesNotMatch(getSavedRaw(), /secret|managing/);
+});
+
+test('deletion waits for owned contents, persists a failed cleanup and retries the same partition', async () => {
+  const initial = exampleState();
+  const [personal, work] = initial.workspaces;
+  let response = 0;
+  let failCleanup = true;
+  const { win, command, visible, cleanup, getSavedRaw } = await startWithState(JSON.stringify(initial), {
+    confirm: async (owner, options) => {
+      assert.equal(owner, win);
+      assert.deepEqual(options.buttons, ['Cancel', 'Delete']);
+      assert.equal(options.defaultId, 0);
+      assert.equal(options.cancelId, 0);
+      return { response };
+    },
+    clearData: () => { if (failCleanup) throw new Error('synthetic cleanup failure'); },
+  });
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  const [detached] = visible;
+  const popup = new win.webContents.constructor();
+  const nested = new win.webContents.constructor();
+  popup.session = nested.session = detached.webContents.session;
+  detached.webContents.emit('did-create-window', { webContents: popup });
+  popup.emit('did-create-window', { webContents: nested });
+  const closeNested = nested.close.bind(nested);
+  nested.close = () => {};
+  assert.equal(run('workspace', personal.id), true);
+  assert.equal(await run('deleteWorkspace', work.id), false);
+  assert.equal(detached.webContents.isDestroyed(), false);
+  response = 1;
+  const deletion = run('deleteWorkspace', work.id);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(cleanup, []);
+  assert.equal(run('workspace', work.id), false);
+  assert.equal(run('restoreWorkspace', work.id), false);
+  assert.equal(await run('deleteWorkspace', work.id), false);
+  assert.equal(JSON.parse(getSavedRaw()).workspaces[1].deleting, true);
+  assert.equal(detached.webContents.isDestroyed(), true);
+  assert.equal(popup.isDestroyed(), true);
+  assert.equal(nested.open({ url: 'https://example.test/' }).action, 'deny');
+  const late = new win.webContents.constructor();
+  nested.emit('did-create-window', { webContents: late });
+  assert.equal(late.isDestroyed(), true);
+  closeNested();
+  assert.equal(await deletion, false);
+  assert.equal(run('get').workspaces[1].archived, true);
+  failCleanup = false;
+  assert.equal(await run('deleteWorkspace', work.id), true);
+  assert.deepEqual(cleanup, ['data', 'data', 'auth', 'connections'].map(kind =>
+    [kind, 'persist:workspace-' + work.id]));
+  assert.deepEqual(JSON.parse(getSavedRaw()).workspaces.map(workspace => workspace.id), [personal.id]);
+});
+
+test('failed workspace changes leave live and saved state intact through an unrelated save', async t => {
+  const initial = exampleState();
+  const [personal, work] = initial.workspaces;
+  const changes = [
+    ['updateWorkspace', { id: work.id, name: 'Focus', color: 'teal' }],
+    ['restoreWorkspace', personal.id],
+    ['create', 'Focus'],
+    ['workspace', personal.id],
+    ['moveToWorkspace', { id: work.active, workspaceId: personal.id }],
+  ];
+  for (const [name, arg] of changes) {
+    await t.test(name, async () => {
+      const fixture = structuredClone(initial);
+      fixture.workspaces[1].label = 'Original label';
+      fixture.workspaces[0].archived = name === 'restoreWorkspace';
+      let failRename = false;
+      const { win, command, visible, getSavedRaw, partitions } = await startWithState(JSON.stringify(fixture), {
+        rename() {
+          if (failRename) throw new Error('synthetic rename failure');
+        },
+      });
+      const run = (action, value) =>
+        command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, action, value);
+      const before = structuredClone(run('get'));
+      const raw = getSavedRaw();
+      const [source] = visible;
+
+      failRename = true;
+      assert.equal(run(name, arg), false);
+      assert.equal(getSavedRaw(), raw);
+      assert.deepEqual(run('get'), before);
+      assert.deepEqual([...visible], [source]);
+      assert.equal(source.webContents.isDestroyed(), false);
+      assert.deepEqual([...partitions.keys()], ['persist:workspace-' + work.id]);
+
+      failRename = false;
+      assert.equal(run('searchEngine', 'bing'), true);
+      const expected = { ...before, searchEngine: 'bing' };
+      assert.deepEqual(JSON.parse(getSavedRaw()), snapshot(expected));
+      assert.equal(run(name, arg), true);
+    });
+  }
+});
+
+test('deletion distinguishes a failed pending write from cancel and retries a failed final write', async () => {
+  const initial = exampleState();
+  const [personal, work] = initial.workspaces;
+  let response = 0;
+  let failAt;
+  const { win, command, visible, cleanup, getSavedRaw } = await startWithState(JSON.stringify(initial), {
+    confirm: async () => ({ response }),
+    rename(next) {
+      const target = next.workspaces.find(candidate => candidate.id === work.id);
+      const phase = !target ? 'final' : target.deleting ? 'pending' : 'ordinary';
+      if (phase === failAt) throw new Error('synthetic private path');
+    },
+  });
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  const [source] = visible;
+  const raw = getSavedRaw();
+  failAt = 'pending';
+  assert.equal(await run('deleteWorkspace', work.id), false);
+  response = 1;
+  await assert.rejects(run('deleteWorkspace', work.id), { message: 'Unable to delete workspace.' });
+  assert.equal(getSavedRaw(), raw);
+  assert.deepEqual(snapshot(run('get')), JSON.parse(raw));
+  assert.deepEqual([...visible], [source]);
+  assert.equal(source.webContents.isDestroyed(), false);
+  assert.deepEqual(cleanup, []);
+
+  failAt = 'final';
+  assert.equal(await run('deleteWorkspace', work.id), false);
+  assert.equal(source.webContents.isDestroyed(), true);
+  const pending = JSON.parse(getSavedRaw());
+  assert.equal(pending.active, personal.id);
+  assert.equal(pending.workspaces[1].id, work.id);
+  assert.equal(pending.workspaces[1].deleting, true);
+  assert.deepEqual(snapshot(run('get')), pending);
+  assert.equal(run('restoreWorkspace', work.id), false);
+
+  failAt = undefined;
+  assert.equal(await run('deleteWorkspace', work.id), true);
+  assert.deepEqual(JSON.parse(getSavedRaw()).workspaces.map(workspace => workspace.id), [personal.id]);
+  assert.deepEqual(cleanup, ['data', 'auth', 'connections', 'data', 'auth', 'connections'].map(kind =>
+    [kind, 'persist:workspace-' + work.id]));
+});
+
+test('manager toggles publish without attempting to save unrelated page state', async () => {
+  const { win, command, visible, writes } = await startWithState(JSON.stringify(exampleState()));
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  const [view] = visible;
+  const url = 'https://example.test/retry';
+  run('navigate', url);
+  view.webContents.emit('did-fail-load', {}, -102, 'synthetic load failure', url, true);
+  const writeCount = writes.length;
+  assert.equal(run('manage', true), true);
+  assert.equal(visible.size, 0);
+  assert.equal(run('manage', false), true);
+  assert.deepEqual([...visible], [view]);
+  assert.equal(writes.length, writeCount);
+});
+
+test('archive preserves the target session and tab selection and disables stale menu actions', async () => {
+  const initial = exampleState();
+  const [personal, work] = initial.workspaces;
+  const { win, command, visible, getMenu, cleanup, partitions } = await startWithState(JSON.stringify(initial));
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  const [view] = visible;
+  view.webContents.emit('did-navigate', {}, 'https://example.test/account/%6cogin/private?code=secret');
+  const popup = new win.webContents.constructor();
+  popup.session = view.webContents.session;
+  view.webContents.emit('did-create-window', { webContents: popup });
+  run('tabMenu', work.active);
+  const destination = getMenu().find(item => item.label === 'Move to workspace').submenu[0];
+  assert.equal(await run('archiveWorkspace', personal.id), true);
+  destination.click();
+  assert.equal(run('get').active, work.id);
+  assert.equal(run('get').workspaces[1].active, work.active);
+  assert.equal(run('restoreWorkspace', personal.id), true);
+
+  assert.equal(await run('archiveWorkspace', work.id), true);
+  assert.equal(run('get').active, personal.id);
+  assert.equal(view.webContents.isDestroyed(), true);
+  assert.equal(popup.isDestroyed(), true);
+  assert.deepEqual(cleanup, []);
+  assert.equal(run('restoreWorkspace', work.id), true);
+  assert.equal(run('workspace', work.id), true);
+  const [reopened] = visible;
+  assert.notEqual(reopened, view);
+  assert.equal(reopened.webContents.session, partitions.get('persist:workspace-' + work.id));
+  assert.equal(run('get').workspaces[1].active, work.active);
+  destination.click();
+  const moved = run('get').workspaces[0].tabs.at(-1);
+  assert.equal(moved.url, 'https://example.test/');
+  assert.equal(run('get').active, personal.id);
+});
+
+test('deletion rechecks the last usable workspace after native confirmation', async () => {
+  const initial = exampleState();
+  const [personal, work] = initial.workspaces;
+  let respond;
+  const { win, command, cleanup, getSavedRaw } = await startWithState(JSON.stringify(initial), {
+    confirm: () => new Promise(resolve => { respond = resolve; }),
+  });
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  const deletion = run('deleteWorkspace', work.id);
+  assert.equal(await run('archiveWorkspace', personal.id), true);
+  respond({ response: 1 });
+  assert.equal(await deletion, false);
+  assert.equal(JSON.parse(getSavedRaw()).workspaces[1].deleting, false);
+  assert.deepEqual(cleanup, []);
+});
+
+test('a same-profile secondary process cannot read state or open partitions', async () => {
+  const raw = JSON.stringify(exampleState());
+  const secondary = await startWithState(raw, { locked: true });
+  assert.equal(secondary.quit, true);
+  assert.equal(secondary.win, undefined);
+  assert.equal(secondary.lockRequests, 1);
+  assert.deepEqual(secondary.writes, []);
+  assert.equal(secondary.partitions.size, 0);
+
+  const launcher = await startWithState(raw, { alreadyOwnsLock: true });
+  assert.equal(launcher.lockRequests, 0);
+  assert.ok(launcher.win);
 });
 
 test('tab commands keep pinned tabs together and operate only in the active workspace', async () => {
