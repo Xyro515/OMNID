@@ -5,11 +5,12 @@
   "main": "src/main.cjs",
   "scripts": {
     "start": "electron .",
-    "test": "node --test tests/core.test.cjs",
+    "phase00:auth": "electron scripts/phase00-auth.cjs",
+    "test": "node --test tests/core.test.cjs tests/auth-launcher.test.cjs",
     "test:renderer": "node tests/renderer.cjs",
     "test:electron": "node tests/electron-smoke.cjs"
   },
   "devDependencies": {
-    "electron": "^39.0.0"
+    "electron": "45.8.2"
   }
 }

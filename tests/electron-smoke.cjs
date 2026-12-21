@@ -27,7 +27,7 @@ async function run() {
     for (const step of ['seed', 'restart']) {
       const child = spawn(electron, [
         '--user-data-dir=' + profile, '--disable-background-networking',
-        path.join(__dirname, 'electron-driver.cjs'), origin, step, profile
+        path.join(__dirname, 'electron-driver.cjs'), '--', origin, step, profile
       ], { windowsHide: true, stdio: 'inherit' })
       const timer = setTimeout(() => child.kill(), 45000)
       try {

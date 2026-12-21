@@ -4,7 +4,7 @@ This Windows proof of concept tests whether two workspaces can keep separate bro
 
 ## Run the offline checks
 
-Use Node.js 24 from the project directory. The first two commands work without a dependency install.
+Use Node.js 24 from the project directory. For a fresh checkout, run `npm.cmd ci` to install the locked dependencies, including Electron 45.8.2. The Electron npm package may fetch the Windows binary on first use.
 
 | PowerShell command | What it checks |
 | --- | --- |
@@ -16,9 +16,9 @@ The Electron check fails if the runtime is absent. It checks navigation, same-wo
 
 ## Use the proof
 
-With a compatible installed Electron runtime, use `npm.cmd start` for the project module or `& $env:ELECTRON_EXE .` for an installed executable. The starter still declares Electron 39 and has no lockfile. **Do not use real accounts until a supported, patched runtime has been selected and the isolated smoke test passes.**
+Use `npm.cmd start` for ordinary browsing. For the [manual two-account test](docs/phase-00.md#manual-decision-procedure), first run `npm.cmd run test:electron`. If it passes, run `npm.cmd run phase00:auth`. This opens a separate, persistent profile in `%LOCALAPPDATA%\Identity Browser Phase 00`. Each initial workspace has a Google tab and a ChatGPT tab. Use the same command after closing every test window to check restart persistence.
 
-- **Personal** and **Work** each start with one blank tab. The sidebar **+** creates a workspace. Enter a name and choose **Create**, or press **Escape** to cancel.
+- In the ordinary profile, **Personal** and **Work** each start with one blank tab. The sidebar **+** creates a workspace. Enter a name and choose **Create**, or press **Escape** to cancel.
 - The top **+** opens a tab in the current workspace. Closing the last tab opens a blank replacement.
 - Press **Ctrl+L** to focus the address bar. Type an HTTP or HTTPS address, a hostname, or a search. Search text goes to Google. A local address such as `localhost:3000` uses HTTP.
 - The workspace name is a label. Confirm the signed-in account on the provider's site.

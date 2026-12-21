@@ -39,8 +39,9 @@ async function check() {
   const protectedPaths = pathStorageWorks()
 
   async function ready(wc, url) {
-    if (wc.isLoadingMainFrame() || !wc.getURL() || wc.getURL() === 'about:blank') {
-      await once(wc, 'did-finish-load')
+    // loadURL can resolve before Electron clears the loading state.
+    if (wc.isLoading()) {
+      await once(wc, 'did-stop-loading')
     }
     assert.equal(wc.getURL(), url)
     assert.equal(await wc.executeJavaScript('document.title'), 'Phase 00 fixture')
