@@ -1,6 +1,6 @@
 # Phase 00 results
 
-**Decision pending.** On December 22, 2026, the Windows runtime checks passed and the tester confirmed sign-in on both services in both workspaces. The remaining checks are persistence after restart and independent logout.
+**Passed on December 22, 2026.** Proceed to Phase 01 with Electron. The Windows runtime checks and the tester's two-account checks passed on Electron 45.8.2. Repeat the sign-in checks after engine upgrades or changes to provider sign-in flows.
 
 | Check | Result |
 | --- | --- |
@@ -13,8 +13,8 @@
 | Certificate rejection | A separate loopback probe failed with `ERR_CERT_AUTHORITY_INVALID` (−202) for a self-signed certificate. No HTTPS page content was served. |
 | Manual launcher | Two offline Electron launches in a temporary directory kept the same workspace IDs and initial provider tabs. The dedicated interactive window opened separately. |
 | Google and ChatGPT sign-in | Passed by tester report. Both workspaces signed in correctly with the official flows. |
-| Restart with live accounts | The original process exited and the same dedicated profile reopened. Account and tab restoration await tester confirmation. |
-| Independent logout with live accounts | Awaiting confirmation that signing out of both services in Personal leaves both sessions active in Work. |
+| Restart with live accounts | Passed by tester report. After the app restarted with the same profile, Personal and Work each restored their tabs and remained signed in to the correct Google and ChatGPT accounts. |
+| Independent logout with live accounts | Passed by tester report. The tester signed out of ChatGPT and Google in Personal, then reloaded both sites in Work. Work remained signed in to both. |
 
 The Windows driver originally exited before startup. Separating the URL from Electron options with `--` fixed the launch. The popup check now waits for `did-stop-loading` while a load is active. The earlier listener could miss the completion event.
 

@@ -1,6 +1,6 @@
 # Identity Browser v0.1
 
-This Windows proof of concept tests whether two workspaces can keep separate browser sessions. **Phase 00 is open.** The [master plan](docs/master-plan.md) requires real Electron and two-account sign-in checks before further work on the browser UI.
+**[Phase 00 passed](docs/phase-00.md)** on Windows with Electron 45.8.2. Both workspaces restored their Google and ChatGPT sessions after restart. Signing out of both sites in Personal left Work signed in. The next step in the [master plan](docs/master-plan.md) is Phase 01, which covers the browser window, navigation, and ordinary tabs.
 
 ## Run the offline checks
 
