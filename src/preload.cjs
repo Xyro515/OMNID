@@ -1,1 +1,11 @@
-const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('browser',{command:(cmd,arg)=>ipcRenderer.invoke('command',cmd,arg),subscribe:fn=>ipcRenderer.on('state',(_e,s)=>fn(s))});
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('browser', {
+  command: (name, arg) => ipcRenderer.invoke('command', name, arg),
+  subscribe: listener => {
+    ipcRenderer.on('state', (_event, state) => listener(state));
+  },
+  onFocusAddress: listener => {
+    ipcRenderer.on('focus-address', () => listener());
+  },
+});

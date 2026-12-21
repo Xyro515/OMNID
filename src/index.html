@@ -1,1 +1,28 @@
-<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'"><link rel="stylesheet" href="style.css"><title>Identity Browser</title></head><body><aside id="spaces"></aside><header><div id="tabs"></div><form id="nav"><button type="button" id="back">←</button><button type="button" id="forward">→</button><button type="button" id="reload">↻</button><input id="address" placeholder="Search or enter URL"><button>Go</button></form></header><script src="ui.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+  <link rel="stylesheet" href="style.css">
+  <title>Identity Browser</title>
+</head>
+<body>
+  <aside id="spaces" aria-label="Workspaces"></aside>
+  <header>
+    <div id="tabs" aria-label="Tabs"></div>
+    <form id="nav">
+      <button type="button" id="back" aria-label="Back">&larr;</button>
+      <button type="button" id="forward" aria-label="Forward">&rarr;</button>
+      <button type="button" id="reload" aria-label="Reload">&#8635;</button>
+      <input id="address" aria-label="Search or enter URL" placeholder="Search or enter URL" autocomplete="off" spellcheck="false">
+      <button>Go</button>
+    </form>
+    <form id="workspace-form" hidden>
+      <input id="workspace-name" aria-label="Workspace name" placeholder="Workspace name" maxlength="40" required autocomplete="off">
+      <button>Create</button>
+      <button type="button" id="cancel-workspace">Cancel</button>
+    </form>
+  </header>
+  <script src="ui.js"></script>
+</body>
+</html>
