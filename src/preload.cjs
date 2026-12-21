@@ -1,0 +1,1 @@
+const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('browser',{command:(cmd,arg)=>ipcRenderer.invoke('command',cmd,arg),subscribe:fn=>ipcRenderer.on('state',(_e,s)=>fn(s))});
