@@ -1,6 +1,6 @@
 # Phase 00 results
 
-**Decision pending.** The December 22, 2026 synthetic checks passed on Windows. Keep Phase 00 open until both official sign-in flows, restart, and independent logout pass. Provider outcomes must come from the person signing in.
+**Decision pending.** On December 22, 2026, the Windows runtime checks passed and the tester confirmed sign-in on both services in both workspaces. The remaining checks are persistence after restart and independent logout.
 
 | Check | Result |
 | --- | --- |
@@ -12,7 +12,9 @@
 | Remote access and permissions | The local site and popups had no Node globals or privileged browser bridge. The notification request was denied. Removing synthetic data in one workspace left the other intact. |
 | Certificate rejection | A separate loopback probe failed with `ERR_CERT_AUTHORITY_INVALID` (−202) for a self-signed certificate. No HTTPS page content was served. |
 | Manual launcher | Two offline Electron launches in a temporary directory kept the same workspace IDs and initial provider tabs. The dedicated interactive window opened separately. |
-| Official Google and ChatGPT sign-in, restart, and independent logout | Pending manual verification |
+| Google and ChatGPT sign-in | Passed by tester report. Both workspaces signed in correctly with the official flows. |
+| Restart with live accounts | The original process exited and the same dedicated profile reopened. Account and tab restoration await tester confirmation. |
+| Independent logout with live accounts | Awaiting confirmation that signing out of both services in Personal leaves both sessions active in Work. |
 
 The Windows driver originally exited before startup. Separating the URL from Electron options with `--` fixed the launch. The popup check now waits for `did-stop-loading` while a load is active. The earlier listener could miss the completion event.
 
@@ -42,6 +44,6 @@ Use a supported, patched Electron runtime. Run `npm.cmd run test:electron` first
 3. Repeat in **Work** (WO) with a different test account. Check that each popup uses the expected account.
 4. Switch between both workspaces and open a second tab in each. Confirm the sessions stay distinct.
 5. Close all test windows, including popups. Run `npm.cmd run phase00:auth` again. Check tab selection and both signed-in sessions.
-6. Sign out in **Personal**. Reload **Work** and verify its Google and ChatGPT sessions remain active.
+6. Sign out of ChatGPT and Google in **Personal**. Reload both sites in **Work** and verify that both sessions remain active.
 
 If either provider blocks the browser, stop and reassess the engine. Do not bypass the restriction. Record only the build, date, step, and outcome. Omit account identifiers, screenshots of sign-in pages, callback URLs, cookies, and credentials.
