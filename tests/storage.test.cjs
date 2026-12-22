@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { test } = require('node:test');
 const { newTab, newWorkspace, snapshot } = require('../src/core.cjs');
@@ -28,6 +29,79 @@ function inspect(directory, query) {
   } finally {
     db.close();
   }
+}
+
+function makeVersionOne(directory, { staged = false } = {}) {
+  const markerName = 'workspaces.sqlite.cutover';
+  const stageName = '.workspaces-sqlite-Abcd12';
+  const location = staged ? path.join(directory, stageName) : directory;
+  if (staged) fs.mkdirSync(location);
+  fs.writeFileSync(path.join(location, markerName), stageName);
+  if (staged) fs.linkSync(path.join(location, markerName), path.join(directory, markerName));
+  const state = freshState();
+  const [personal, work] = state.workspaces;
+  personal.id = 'A' + personal.id.slice(1).toUpperCase();
+  personal.tabs[0].id = 'B' + personal.tabs[0].id.slice(1).toUpperCase();
+  personal.active = personal.tabs[0].id;
+  state.active = personal.id;
+  state.searchEngine = 'bing';
+  work.archived = work.deleting = true;
+  const db = new DatabaseSync(path.join(location, 'workspaces.sqlite'));
+  try {
+    db.exec(`
+      BEGIN;
+      PRAGMA application_id = 0x49425753;
+      PRAGMA user_version = 1;
+      CREATE TABLE workspaces (
+    id TEXT PRIMARY KEY COLLATE NOCASE,
+    position INTEGER NOT NULL UNIQUE CHECK (position >= 0),
+    name TEXT NOT NULL,
+    color TEXT NOT NULL,
+    label TEXT,
+    archived INTEGER NOT NULL CHECK (archived IN (0, 1)),
+    deleting INTEGER NOT NULL CHECK (deleting IN (0, archived)),
+    active_tab_id TEXT NOT NULL,
+    FOREIGN KEY (id, active_tab_id) REFERENCES tabs (workspace_id, id) DEFERRABLE INITIALLY DEFERRED
+  ) STRICT;
+      CREATE TABLE tabs (
+    id TEXT PRIMARY KEY COLLATE NOCASE,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    position INTEGER NOT NULL CHECK (position >= 0),
+    pinned INTEGER NOT NULL CHECK (pinned IN (0, 1)),
+    origin TEXT NOT NULL,
+    path_ciphertext TEXT,
+    UNIQUE (workspace_id, id),
+    UNIQUE (workspace_id, position)
+  ) STRICT;
+      CREATE TABLE preferences (
+    key TEXT PRIMARY KEY CHECK (key = 'searchEngine'),
+    value TEXT NOT NULL
+  ) STRICT;
+      CREATE TABLE restore_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    active_workspace_id TEXT NOT NULL REFERENCES workspaces (id) DEFERRABLE INITIALLY DEFERRED,
+    clean_exit INTEGER NOT NULL CHECK (clean_exit IN (0, 1)),
+    window_x INTEGER,
+    window_y INTEGER,
+    window_width INTEGER,
+    window_height INTEGER,
+    window_maximized INTEGER
+  ) STRICT;
+    `);
+    for (const [pos, workspace] of state.workspaces.entries()) {
+      db.prepare('INSERT INTO workspaces VALUES (?, ?, ?, ?, NULL, ?, ?, ?)')
+        .run(workspace.id, pos, workspace.name, workspace.color, Number(workspace.archived),
+          Number(workspace.deleting), workspace.active);
+      db.prepare("INSERT INTO tabs VALUES (?, ?, 0, 0, 'about:blank', NULL)")
+        .run(workspace.active, workspace.id);
+    }
+    db.prepare("INSERT INTO preferences VALUES ('searchEngine', ?)").run(state.searchEngine);
+    db.prepare('INSERT INTO restore_state VALUES (1, ?, 0, -16, 32, 900, 700, 1)').run(state.active);
+    db.exec('COMMIT');
+  } finally {
+    db.close();
+  }
+  return state;
 }
 
 test('a fresh profile can reopen its first committed state after an unclean exit', t => {
@@ -366,5 +440,223 @@ test('empty, corrupt and unknown databases fail closed even with valid legacy da
       assert.deepEqual(fs.readFileSync(filename), before);
       assert.equal(fs.readFileSync(legacy, 'utf8'), original);
     });
+  }
+});
+
+test('library rows survive snapshot replacement and archive, and purge only when their workspace is removed', t => {
+  const directory = profile(t);
+  const initial = freshState();
+  const [personal, work] = initial.workspaces;
+  work.id = 'a' + work.id.slice(1);
+  const store = openStore(directory, () => initial);
+  const { library } = store;
+  const visitURL = 'https://example.test/';
+  const downloadId = randomUUID();
+  try {
+    const visit = library.visit(work.id, visitURL);
+    const bookmark = library.bookmark(work.id, visitURL, 'Reading');
+    const permission = library.setPermission(work.id, 'https://example.test', 'camera', 'allow');
+    const download = library.download(work.id, { id: downloadId, path: '', status: 'completed', time: 123 });
+    assert.equal(library.remove(personal.id, 'history', visit.id), false);
+    assert.equal(library.lookup(work.id.toUpperCase(), 'history', visit.id), undefined);
+
+    store.save({ ...initial, workspaces: [{ ...work, archived: true, name: 'Archive' }, personal] });
+    assert.deepEqual(library.list(work.id, 'history', 0, 10), [visit]);
+    assert.deepEqual(library.list(work.id, 'bookmarks', 0, 10), [bookmark]);
+    assert.deepEqual(library.list(work.id, 'permissions', 0, 10), [permission]);
+    assert.deepEqual(library.list(work.id, 'downloads', 0, 10), [download]);
+    const survivor = library.visit(personal.id, visitURL);
+    const afterRemoval = { ...initial, workspaces: [personal] };
+    const exec = DatabaseSync.prototype.exec;
+    const failCommit = t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+      if (sql === 'COMMIT') throw new Error('Simulated failed commit');
+      return exec.call(this, sql);
+    });
+    try {
+      assert.throws(() => store.save(afterRemoval), /Simulated failed commit/);
+    } finally {
+      failCommit.mock.restore();
+    }
+    assert.deepEqual(library.lookup(work.id, 'history', visit.id), visit);
+    store.save(afterRemoval);
+    assert.deepEqual(library.list(personal.id, 'history', 0, 10), [survivor]);
+    assert.equal(library.visit(work.id, visitURL), undefined);
+    inspect(directory, db => {
+      for (const table of ['history', 'bookmarks', 'permissions', 'downloads']) {
+        assert.equal(db.prepare(`SELECT 1 FROM ${table} WHERE workspace_id = ?`).get(work.id), undefined);
+      }
+    });
+  } finally {
+    store.close(true);
+  }
+});
+
+test('upgrades installed and staged version one profiles without changing workspace, tab or restore state', async t => {
+  for (const staged of [false, true]) {
+    await t.test(staged ? 'staged' : 'installed', st => {
+      const directory = profile(st);
+      const original = makeVersionOne(directory, { staged });
+      fs.writeFileSync(path.join(directory, 'workspaces.json'), '{ invalid legacy JSON');
+      const upgraded = openStore(directory, assert.fail);
+      try {
+        assert.deepEqual(upgraded.state, original);
+        assert.deepEqual(upgraded.windowState, { x: -16, y: 32, width: 900, height: 700, maximized: true });
+        assert.equal(upgraded.unclean, true);
+        assert.deepEqual(upgraded.library.list(original.active, 'history', 0, 10), []);
+        assert.equal(upgraded.library.visit(original.active.toLowerCase(), 'https://example.test'), undefined);
+        assert.ok(upgraded.library.visit(original.active, 'https://example.test'));
+      } finally {
+        upgraded.close(true);
+      }
+      inspect(directory, db => {
+        assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+        assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+      });
+      assert.deepEqual(fs.readdirSync(directory).sort(), ['workspaces.json', 'workspaces.sqlite', 'workspaces.sqlite.cutover']);
+    });
+  }
+});
+
+test('an invalid version one profile is untouched and a failed upgrade rolls back its new schema', t => {
+  const directory = profile(t);
+  const original = makeVersionOne(directory);
+  const filename = path.join(directory, 'workspaces.sqlite');
+  inspect(directory, db => db.exec('UPDATE restore_state SET window_width = NULL'));
+  const invalid = fs.readFileSync(filename);
+  assert.throws(() => openStore(directory, assert.fail), /Invalid window metadata/);
+  assert.deepEqual(fs.readFileSync(filename), invalid);
+  inspect(directory, db => db.exec('UPDATE restore_state SET window_width = 900, clean_exit = 1'));
+
+  const beforeMigration = fs.readFileSync(filename);
+  const exec = DatabaseSync.prototype.exec;
+  const failCommit = t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+    if (sql === 'COMMIT') throw new Error('Simulated failed migration');
+    return exec.call(this, sql);
+  });
+  try {
+    assert.throws(() => openStore(directory, assert.fail), /Simulated failed migration/);
+  } finally {
+    failCommit.mock.restore();
+  }
+  assert.deepEqual(fs.readFileSync(filename), beforeMigration);
+  const store = openStore(directory, assert.fail);
+  try {
+    assert.deepEqual(store.state, original);
+    assert.equal(store.unclean, false);
+  } finally {
+    store.close(true);
+  }
+});
+
+test('library filtering scopes literal matches to one workspace before paging', t => {
+  const store = openStore(profile(t), freshState);
+  try {
+    const [a, b] = store.state.workspaces;
+    const { library } = store;
+    const one = library.bookmark(a.id, 'https://one.example/', 'Read 100%');
+    library.bookmark(a.id, 'https://two.example/', 'Notes');
+    library.bookmark(b.id, 'https://three.example/', 'Read 100%');
+    assert.deepEqual(library.list(a.id, 'bookmarks', 0, 1, '100%'), [one]);
+    assert.deepEqual(library.list(a.id, 'bookmarks', 0, 10, 'ONE.EXAMPLE'), [one]);
+    assert.deepEqual(library.list(a.id, 'bookmarks', 0, 10, "'"), []);
+    library.visit(a.id, 'https://one.example/');
+    assert.deepEqual(library.list(a.id, 'history', 0, 5, 'missing'), []);
+  } finally {
+    store.close(true);
+  }
+});
+
+test('library persists origins and protected paths, scopes permissions, and interrupts unfinished downloads on restart', t => {
+  const directory = profile(t);
+  const plainURL = 'https://example.test/guide/chapter';
+  const filePath = path.join(directory, 'private-file.pdf');
+  const secrets = new Map();
+  const pathStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString(text) {
+      const opaque = Buffer.from(randomUUID());
+      secrets.set(opaque.toString('base64'), text);
+      return opaque;
+    },
+    decryptString(bytes) {
+      return secrets.get(bytes.toString('base64'));
+    },
+  };
+  const store = openStore(directory, freshState, pathStorage);
+  const [personal, work] = store.state.workspaces;
+  const { library } = store;
+  const origin = 'https://example.test';
+  const downloadId = 'a' + randomUUID().slice(1);
+  const activeDownload = { id: downloadId, path: filePath, status: 'progressing', time: 200 };
+  const completedDownload = { id: randomUUID(), path: filePath, status: 'completed', time: 100 };
+  let bookmark;
+  try {
+    const ordinary = library.visit(personal.id, plainURL + '?query=private#hidden');
+    const sensitive = library.visit(personal.id, origin + '/reset-password?token=private');
+    assert.equal(ordinary.url, plainURL);
+    assert.equal(sensitive.url, origin + '/');
+    assert.ok(Number.isSafeInteger(ordinary.time));
+    assert.deepEqual(library.list(personal.id, 'history', 0, 1), [sensitive]);
+    assert.deepEqual(library.list(personal.id, 'history', 1, 1), [ordinary]);
+    assert.deepEqual(library.list(personal.id, 'history', -1, 1), []);
+    assert.deepEqual(library.list(personal.id, 'unknown', 0, 1), []);
+    assert.equal(library.visit(personal.id, 'about:blank'), undefined);
+    assert.equal(library.visit(personal.id, 'https://user:pass@example.test/'), undefined);
+    bookmark = library.bookmark(work.id, plainURL + '?query=private#hidden', '');
+    assert.equal(library.lookup(personal.id, 'bookmarks', bookmark.id), undefined);
+    assert.deepEqual(library.lookup(work.id, 'bookmarks', bookmark.id), bookmark);
+
+    assert.equal(library.setPermission(personal.id, origin + '/private', 'camera', 'allow'), undefined);
+    assert.equal(library.setPermission(personal.id, origin, 'clipboard', 'allow'), undefined);
+    assert.equal(library.setPermission(personal.id, origin, 'camera', 'prompt'), undefined);
+    const allow = library.setPermission(personal.id, origin, 'camera', 'allow');
+    assert.equal(library.permission(work.id, origin, 'camera'), undefined);
+    const block = library.setPermission(personal.id, origin, 'camera', 'block');
+    assert.deepEqual(block, { ...allow, decision: 'block' });
+    assert.equal(library.remove(work.id, 'permissions', block.id), false);
+    assert.equal(library.permission(personal.id, origin, 'camera'), 'block');
+    assert.equal(library.remove(personal.id, 'permissions', block.id), true);
+    assert.equal(library.permission(personal.id, origin, 'camera'), undefined);
+
+    assert.deepEqual(library.download(personal.id, { ...activeDownload, path: '', time: 190 }),
+      { ...activeDownload, path: '', time: 190 });
+    assert.deepEqual(library.download(personal.id, activeDownload), activeDownload);
+    assert.deepEqual(library.download(personal.id, completedDownload), completedDownload);
+    assert.equal(library.download(work.id, { ...activeDownload, status: 'cancelled' }), undefined);
+    assert.equal(library.download(personal.id, { ...activeDownload, id: downloadId.toUpperCase() }), undefined);
+    assert.equal(library.remove(personal.id, 'downloads', downloadId), false);
+    assert.deepEqual(library.list(personal.id, 'downloads', 0, 10), [activeDownload, completedDownload]);
+  } finally {
+    store.close();
+  }
+
+  const disk = fs.readFileSync(path.join(directory, 'workspaces.sqlite'));
+  for (const value of ['/guide/chapter', 'reset-password', 'query=private', '#hidden', 'token=private', filePath, 'private-file.pdf']) {
+    assert.equal(disk.includes(value), false, value);
+  }
+  const reopened = openStore(directory, assert.fail, pathStorage);
+  try {
+    assert.deepEqual(reopened.library.lookup(work.id, 'bookmarks', bookmark.id), bookmark);
+    assert.deepEqual(reopened.library.list(personal.id, 'downloads', 0, 10),
+      [{ ...activeDownload, status: 'interrupted' }, completedDownload]);
+    assert.equal(reopened.library.remove(personal.id, 'downloads', downloadId), true);
+    const other = reopened.library.visit(work.id, origin);
+    reopened.library.clearHistory(personal.id);
+    assert.deepEqual(reopened.library.list(personal.id, 'history', 0, 10), []);
+    assert.deepEqual(reopened.library.list(work.id, 'history', 0, 10), [other]);
+  } finally {
+    reopened.close(true);
+  }
+
+  const unavailable = openStore(directory, assert.fail);
+  try {
+    assert.deepEqual(unavailable.library.lookup(work.id, 'bookmarks', bookmark.id), { ...bookmark, url: origin + '/' });
+    assert.deepEqual(unavailable.library.list(personal.id, 'downloads', 0, 10), [{ ...completedDownload, path: '' }]);
+    assert.deepEqual(unavailable.library.download(work.id, activeDownload), { ...activeDownload, path: '' });
+    inspect(directory, db => {
+      assert.equal(db.prepare('SELECT path_ciphertext FROM downloads WHERE id = ?').get(downloadId).path_ciphertext, null);
+    });
+  } finally {
+    unavailable.close(true);
   }
 });

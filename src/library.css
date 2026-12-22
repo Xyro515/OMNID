@@ -1,0 +1,73 @@
+#library-btn, #manage-workspaces { margin: 0 auto 16px; }
+#library-btn { margin-top: auto; margin-bottom: 8px; width: 42px; height: 42px; }
+#library-btn svg { width: 22px; height: 22px; }
+.omnibox { padding-left: 0; gap: 0; }
+#site-permissions { margin-right: 4px; }
+#star-tab:enabled:hover, #library-btn:hover { color: #ff809b; }
+#library-dialog, #library-dialog::backdrop { -webkit-app-region: no-drag; }
+#library-dialog::backdrop { background: #090914c9; backdrop-filter: blur(12px); }
+#library-dialog {
+  inset: 40px 0 0; width: min(830px, calc(100vw - 32px)); height: min(565px, calc(100vh - 72px));
+  max-height: none; padding: 0; background: #1b1b24; overflow: hidden; box-shadow: 0 26px 80px #03030b80;
+}
+#library-dialog[open] { display: grid; grid-template-columns: 25% 1fr; }
+#library-dialog h2 { margin: 0 auto 0 0; font-size: 20px; }
+#library-nav { background: #111116; padding: 21px 12px; overflow: auto; border-right: 1px solid var(--line); }
+#library-workspace, #library-nav h2 { margin: 0 10px; }
+#library-workspace {
+  font-size: 13px; color: var(--muted); margin-top: 6px; margin-bottom: 24px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#library-workspace::before {
+  content: ""; display: inline-block; margin-right: 8px; background: var(--tone); width: 8px; height: 8px; border-radius: 50%;
+}
+#library-nav button {
+  width: 100%; height: 42px; gap: 10px; padding: 0 12px; justify-content: start; margin: 2px 0;
+}
+#library-nav [aria-pressed=true] { color: #ff91a8; background: #ff456d1c; font-weight: 600; }
+#library-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.library-bar, #library-main form div, .library-item { display: flex; align-items: center; gap: 8px; }
+.library-bar { padding: 14px 18px 14px 22px; border-bottom: 1px solid var(--line); }
+#library-scroll { padding: 16px 22px; flex: 1; overflow: auto; scrollbar-width: thin; }
+#library-main form { padding: 14px; background: #262532; border: 1px solid #403d51; border-radius: 12px; }
+#library-main form div { margin-top: 10px; }
+#bookmark-page, #permission-site {
+  display: block; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; user-select: text;
+}
+#library-main button:not(:has(svg)), #library-main select, #library-main input {
+  width: auto; padding: 0 12px; font-size: 13px; font-weight: 550;
+}
+#library-main select, #library-main input, #site-settings button[value=block], #keep-history {
+  height: 36px; border-radius: 8px; background: #14141d; border: 1px solid #454253; flex: 1; min-width: 0;
+}
+#site-settings button[value=block] { flex: none; }
+#library-main select:focus-visible { outline: 2px solid #ff708c; }
+#library-main #library-filter { flex: 0 1 220px; font-weight: 400; }
+#library-main .primary:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+#library-hint, #library-status, #library-items p, .library-info small {
+  font-size: 13px; line-height: 1.45; color: var(--muted);
+}
+#library-hint { margin: 10px 0 14px; }
+#library-items p, #clear-confirm { padding: 24px 12px; text-align: center; border-top: 1px solid var(--line); }
+#clear-confirm { padding: 6px 12px 14px; }
+#library-main #clear-history, #library-main #erase-history, #library-status.issue { color: #ff91a8; }
+.library-item { padding: 10px 0; border-top: 1px solid var(--line); }
+#library-main .library-info {
+  min-width: 0; text-align: left; flex: 1; height: auto; display: grid; justify-content: stretch;
+  padding: 6px 8px; color: var(--ink); gap: 3px; user-select: text; font-size: 14px;
+}
+#library-main button.library-info:hover { color: #d5bfff; }
+.library-info small, .library-info span { overflow-wrap: anywhere; unicode-bidi: isolate; }
+.library-info small { font-weight: 400; }
+.library-footer { padding-block: 8px; border-bottom: 0; border-top: 1px solid var(--line); }
+#library-status { margin-right: auto; }
+@media (max-width: 760px), (max-height: 510px) {
+  #library-dialog[open] { grid-template-columns: 151px 1fr; }
+  #library-nav { padding: 12px 6px; }
+  #library-nav button { padding: 0 8px; height: 36px; gap: 7px; }
+  #library-workspace { margin-bottom: 10px; }
+  #library-scroll { padding: 8px 12px; }
+  .library-bar { padding: 6px 10px 6px 14px; }
+  #library-main form { padding: 9px; }
+  #library-dialog h2 { font-size: 18px; }
+}

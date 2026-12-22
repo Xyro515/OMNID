@@ -258,6 +258,7 @@ function render(state) {
   reload.setAttribute('aria-label', tab.loading ? 'Stop' : 'Reload');
   reload.querySelector('use').setAttribute('href', tab.loading ? '#cross' : '#refresh');
   const blank = tab.url === 'about:blank';
+  $('star-tab').disabled = blank || !!tab.loading || !!tab.error;
   const mark = tab.error ? 'warning' : blank ? 'search' : tab.url.startsWith('https:') ? 'lock' : 'globe';
   $('site-icon').querySelector('use').setAttribute('href', '#' + mark);
   const enteringFailure = switched || $('failure').hidden;
@@ -300,6 +301,7 @@ async function navigate(input) {
 }
 
 createWorkspaceManager(call);
+createLibraryDialog(call);
 window.browser.subscribe(render);
 window.browser.onFocusAddress(focusAddress);
 call('get').then(render);

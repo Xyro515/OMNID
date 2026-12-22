@@ -8,4 +8,6 @@ contextBridge.exposeInMainWorld('browser', {
   onFocusAddress: listener => {
     ipcRenderer.on('focus-address', () => listener());
   },
+  onLibrary: listener => { ipcRenderer.on('library-open', (_event, section) => listener(section)); },
+  onDownloads: listener => { ipcRenderer.on('downloads-changed', () => listener()); },
 });

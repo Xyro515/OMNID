@@ -14,6 +14,7 @@ async function run() {
   const workspaces = process.argv.includes('--workspaces')
   const onboarding = process.argv.includes('--onboarding')
   const recovery = process.argv.includes('--recovery')
+  const library = process.argv.includes('--library')
   let offline = true
   const server = http.createServer((req, res) => {
     if (workspaces && req.url === '/moved' && !req.headers.referer) {
@@ -25,6 +26,16 @@ async function run() {
       return
     }
     if (req.url === '/slow') return
+    if (library && ['/file', '/cancel', '/transfer'].includes(req.url)) {
+      res.writeHead(200, {
+        'Content-Disposition': 'attachment; filename="local.txt"',
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': req.url === '/transfer' ? 10000 : 7
+      })
+      res.write(req.url === '/transfer' ? Buffer.alloc(4096) : 'fixture')
+      if (req.url !== '/transfer') res.end()
+      return
+    }
     if (req.url === '/fail' && offline) {
       res.writeHead(200, { 'Content-Length': '20' })
       res.socket.destroy()
@@ -45,7 +56,8 @@ async function run() {
       server.listen(0, '127.0.0.1', resolve)
     })
     const origin = 'http://127.0.0.1:' + server.address().port
-    const [driver, ...steps] = recovery ? ['phase04-driver.cjs', 'interrupt', 'recover', 'clean', 'unsupported']
+    const [driver, ...steps] = library ? ['phase05-driver.cjs', 'collect', 'reopen']
+      : recovery ? ['phase04-driver.cjs', 'interrupt', 'recover', 'clean', 'unsupported']
       : onboarding ? ['phase03-driver.cjs', 'setup', 'resume']
       : workspaces ? ['phase02-driver.cjs', 'archive', 'delete', 'verify']
       : tabs ? ['phase01-driver.cjs', 'tabs', 'restore-tabs'] : ['electron-driver.cjs', 'seed', 'restart']

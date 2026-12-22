@@ -3,13 +3,16 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { isDeepStrictEqual } = require('node:util');
 const { pageURL, restore, snapshot } = require('./core.cjs');
+const { createLibrary, librarySchema, purgeRemovedWorkspaces, validCiphertext, validateLibraryOwners } =
+  require('./library-store.cjs');
 
 const databaseName = 'workspaces.sqlite';
 const markerName = 'workspaces.sqlite.cutover';
 const reservationName = 'workspaces.sqlite.pending';
 const stagePrefix = '.workspaces-sqlite-';
 const applicationID = 0x49425753;
-const schema = [
+const schemaVersion = 2;
+const workspaceSchema = [
   `CREATE TABLE workspaces (
     id TEXT PRIMARY KEY COLLATE NOCASE,
     position INTEGER NOT NULL UNIQUE CHECK (position >= 0),
@@ -46,6 +49,7 @@ const schema = [
     window_maximized INTEGER
   ) STRICT`,
 ];
+const schema = [...workspaceSchema, ...librarySchema];
 
 function transaction(db, write) {
   db.exec('BEGIN IMMEDIATE');
@@ -67,11 +71,6 @@ function openDatabase(filename) {
     db.close();
     throw error;
   }
-}
-
-function validCiphertext(value) {
-  return typeof value === 'string' && value.length > 0
-    && Buffer.from(value, 'base64').toString('base64') === value;
 }
 
 function livePath(value) {
@@ -137,6 +136,7 @@ function prepareState(value, storage, previousPaths = new Map()) {
 }
 
 function writeState(db, state) {
+  purgeRemovedWorkspaces(db, state.workspaces);
   db.exec('DELETE FROM tabs; DELETE FROM workspaces');
   const insertWorkspace = db.prepare('INSERT INTO workspaces VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
   const insertTab = db.prepare('INSERT INTO tabs VALUES (?, ?, ?, ?, ?, ?)');
@@ -166,15 +166,18 @@ function readWindow(row) {
 }
 
 function readState(db) {
-  const tables = db.prepare('SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL').all().map(row => row.sql);
+  const version = db.prepare('PRAGMA user_version').get().user_version;
+  const expectedSchema = version === 1 ? workspaceSchema : schema;
+  const objects = db.prepare('SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL').all().map(row => row.sql);
   if (db.prepare('PRAGMA application_id').get().application_id !== applicationID
-      || db.prepare('PRAGMA user_version').get().user_version !== 1
+      || (version !== 1 && version !== schemaVersion)
       || db.prepare('PRAGMA journal_mode').get().journal_mode !== 'delete'
-      || !isDeepStrictEqual(tables.sort(), [...schema].sort())) throw new Error('Unknown workspace database');
+      || !isDeepStrictEqual(objects.sort(), [...expectedSchema].sort())) throw new Error('Unknown workspace database');
   const checks = db.prepare('PRAGMA quick_check').all();
   if (checks.length !== 1 || checks[0].quick_check !== 'ok' || db.prepare('PRAGMA foreign_key_check').get()) {
     throw new Error('Invalid workspace database');
   }
+  if (version === schemaVersion) validateLibraryOwners(db);
 
   const row = db.prepare('SELECT * FROM restore_state WHERE id = 1').get();
   const preferences = db.prepare("SELECT value FROM preferences WHERE key = 'searchEngine'").get();
@@ -216,7 +219,7 @@ function readState(db) {
       if (paths.has(tab.id)) tab.pathCiphertext = paths.get(tab.id);
     }
   }
-  return { saved, windowState: readWindow(row), unclean: row.clean_exit === 0 };
+  return { version, saved, windowState: readWindow(row), unclean: row.clean_exit === 0 };
 }
 
 function entry(filename, directory = false) {
@@ -325,7 +328,7 @@ function completeStage(directory, marker, reservation, freshState, storage) {
         && !db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()) {
       initial ??= readInitialState(directory, freshState, storage);
       transaction(db, () => {
-        db.exec(`${schema.join(';')}; PRAGMA application_id = ${applicationID}; PRAGMA user_version = 1;`);
+        db.exec(`${schema.join(';')}; PRAGMA application_id = ${applicationID}; PRAGMA user_version = ${schemaVersion};`);
         db.exec("INSERT INTO preferences VALUES ('searchEngine', 'google')");
         db.prepare('INSERT INTO restore_state (id, active_workspace_id, clean_exit) VALUES (1, ?, 1)').run(initial.active);
         writeState(db, initial);
@@ -364,13 +367,17 @@ function openStore(profileDirectory, freshState, pathStorage) {
 
   const db = openDatabase(filename);
   try {
-    const { saved, windowState, unclean } = readState(db);
+    const { version, saved, windowState, unclean } = readState(db);
     const { live: state, protectedTabs } = restorePaths(saved, pathStorage);
     let previous = saved;
     let paths = protectedTabs;
-    db.exec('UPDATE restore_state SET clean_exit = 0 WHERE id = 1 AND clean_exit = 1');
+    transaction(db, () => {
+      if (version === 1) db.exec(`${librarySchema.join(';')}; PRAGMA user_version = ${schemaVersion};`);
+      db.exec(`UPDATE downloads SET status = 'interrupted' WHERE status = 'progressing';
+        UPDATE restore_state SET clean_exit = 0 WHERE id = 1 AND clean_exit = 1`);
+    });
     return {
-      state, windowState, unclean,
+      state, windowState, unclean, library: createLibrary(db, pathStorage),
       save(nextState) {
         const next = prepareState(nextState, pathStorage, paths);
         if (!isDeepStrictEqual(previous, next.state)) transaction(db, () => writeState(db, next.state));

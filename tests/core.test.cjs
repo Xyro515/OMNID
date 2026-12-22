@@ -275,7 +275,7 @@ async function startWithState(raw, {
     session: {
       fromPartition(id) {
         if (!partitions.has(id)) {
-          partitions.set(id, {
+          partitions.set(id, Object.assign(new EventEmitter(), {
             setPermissionRequestHandler() {},
             setPermissionCheckHandler() {},
             setDevicePermissionHandler() {},
@@ -283,7 +283,7 @@ async function startWithState(raw, {
             async clearData() { cleanup.push(['data', id]); await clearData?.(); },
             async clearAuthCache() { cleanup.push(['auth', id]); },
             async closeAllConnections() { cleanup.push(['connections', id]); },
-          });
+          }));
         }
         return partitions.get(id);
       },
@@ -296,6 +296,7 @@ async function startWithState(raw, {
       savedRaw = JSON.stringify(snapshot(state, protector));
       return {
         state, unclean, windowState,
+        library: { visit() {} },
         save(next) {
           const pending = snapshot(next, protector);
           writes.push(pending);

@@ -182,6 +182,16 @@ function pinnedCount(workspace) {
   return workspace.tabs.filter(tab => tab.pinned).length;
 }
 
+const sections = ['history', 'bookmarks', 'downloads', 'permissions'];
+const sitePermissions = ['notifications', 'geolocation', 'camera', 'microphone'];
+
+function permissionOrigin(value) {
+  const safe = pageURL(value);
+  if (!safe || safe === blankURL) return null;
+  const url = new URL(safe);
+  return url.protocol === 'https:' || localHost.test(url.host) ? url.origin : null;
+}
+
 function canRun(state, command, arg) {
   if (command === 'get') return arg === undefined;
   if (command === 'manage') return typeof arg === 'boolean';
@@ -203,6 +213,34 @@ function canRun(state, command, arg) {
   }
   const workspace = state.workspaces.find(workspace => workspace.id === state.active);
   if (!usableWorkspace(workspace)) return false;
+  function scoped(...fields) {
+    return !!objectArg && Object.hasOwn(arg, 'workspaceId') && arg.workspaceId === workspace.id
+      && Reflect.ownKeys(arg).length === fields.length + 1 && fields.every(field => Object.hasOwn(arg, field));
+  }
+  const validId = id => typeof id === 'string' && uuid.test(id);
+  switch (command) {
+    case 'library':
+      return (scoped('section', 'offset') || (scoped('section', 'offset', 'filter')
+        && ['history', 'bookmarks'].includes(arg.section) && typeof arg.filter === 'string'
+        && arg.filter.length <= 100 && !arg.filter.includes('\0'))) && sections.includes(arg.section)
+        && Number.isSafeInteger(arg.offset) && arg.offset >= 0;
+    case 'saveBookmark':
+      return scoped('tabId', 'url', 'folder') && arg.tabId === workspace.active
+        && typeof arg.url === 'string' && arg.url.length < 8192 && arg.url !== blankURL && reopenURL(arg.url) === arg.url
+        && typeof arg.folder === 'string' && arg.folder.length <= 60 && !/[\p{Cc}\p{Bidi_Control}]/u.test(arg.folder);
+    case 'openEntry':
+    case 'removeEntry':
+      return scoped('section', 'id') && validId(arg.id)
+        && (command === 'openEntry' ? ['bookmarks', 'history'] : sections).includes(arg.section);
+    case 'clearHistory':
+      return scoped();
+    case 'cancelDownload':
+      return scoped('id') && validId(arg.id);
+    case 'setPermission':
+      return scoped('tabId', 'origin', 'permission', 'decision') && arg.tabId === workspace.active
+        && typeof arg.origin === 'string' && permissionOrigin(arg.origin) === arg.origin
+        && sitePermissions.includes(arg.permission) && ['allow', 'block'].includes(arg.decision);
+  }
   if (command === 'openProvider') {
     return Boolean(objectArg && Reflect.ownKeys(arg).length === 2
       && Object.hasOwn(arg, 'workspaceId') && Object.hasOwn(arg, 'provider')
@@ -225,5 +263,5 @@ function canRun(state, command, arg) {
   return false;
 }
 
-module.exports = { address, canRun, newTab, newWorkspace, pageURL, pinnedCount, providerURL, reopenURL,
-  restore, snapshot, usableWorkspace };
+module.exports = { address, canRun, newTab, newWorkspace, pageURL, permissionOrigin, pinnedCount, protectPath, providerURL, reopenURL,
+  restore, restorePath, snapshot, usableWorkspace };

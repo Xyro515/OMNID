@@ -15,18 +15,37 @@ assert.ok(chrome, 'Set CHROME_EXE to an installed Chromium browser to run the re
 function fixture() {
   const tab = { id: 'one', title: '<i>Local fixture</i>', url: 'https://one.test/', canGoBack: true, canGoForward: true }
   const state = { active: 'a', workspaces: [
-    { id: 'a', name: 'Personal', active: 'one', tabs: [tab] },
-    { id: 'b', name: 'Work', active: 'two', tabs: [{ ...tab, id: 'two', url: 'https://two.test/' }] }
+    { id: 'a', name: 'Personal', color: 'teal', active: 'one', tabs: [tab] },
+    { id: 'b', name: 'Work', color: 'violet', active: 'two', tabs: [{ ...tab, id: 'two', url: 'https://two.test/' }] }
   ] }
   window.prompt = () => { throw Error('prompt unavailable') }
   const commands = []
   let deleteResult = 'cancel'
   let allowLaunch = false
   let canSave = true
+  let libraryRead
+  function holdLibraryRead() {
+    const read = {}
+    read.promise = new Promise((resolve, reject) => Object.assign(read, { resolve, reject }))
+    libraryRead = read
+    return read
+  }
   window.browser = {
     command: async (cmd, arg) => {
       if (cmd === 'get') return state
       commands.push([cmd, arg])
+      if (cmd === 'library') {
+        if (libraryRead) {
+          const { promise } = libraryRead
+          libraryRead = undefined
+          await promise
+        }
+        const origin = arg.workspaceId === 'b' ? 'https://example.test' : 'https://personal.test'
+        const url = origin + '/'
+        const rows = ['bookmarks', 'history'].includes(arg.section)
+          ? [{ id: 'book', url, folder: arg.filter || '<b>Reading</b>', time: 80 }] : []
+        return { rows, tabId: arg.workspaceId === 'b' ? 'extra0' : 'one', url, origin }
+      }
       if (cmd === 'openProvider') return allowLaunch
       if (cmd === 'searchEngine') return canSave
       if (cmd === 'deleteWorkspace') {
@@ -37,7 +56,9 @@ function fixture() {
       return true
     },
     subscribe: callback => { window.publish = callback },
-    onFocusAddress: callback => { window.focusAddressBar = callback }
+    onFocusAddress: callback => { window.focusAddressBar = callback },
+    onLibrary: callback => { window.openLibrary = callback },
+    onDownloads: () => {}
   }
   window.addEventListener('load', async () => {
     const find = selector => document.querySelector(selector)
@@ -161,6 +182,142 @@ function fixture() {
       check(find('.logo img')?.naturalWidth === 1024, 'missing brand mark')
       check(find('.wordmark')?.naturalWidth === 1024, 'missing primary logo')
       check(find('#tab-extra0 img')?.getAttribute('src') === 'brand/omnid-mark.png', 'missing new tab logo')
+      const library = find('#library-dialog')
+      const ready = async () => {
+        for (let i = 0; i < 20 && library.hasAttribute('aria-busy'); i++) await Promise.resolve()
+        check(!library.hasAttribute('aria-busy'), 'library did not settle')
+      }
+      check(find('#address').getBoundingClientRect().width >= 120, 'address too narrow')
+      click('#library-btn')
+      await ready()
+      check(library.open && library.getBoundingClientRect().top >= 46, 'library under caption')
+      check(find('#library-items').textContent.includes('<b>Reading</b>') && !find('#library-items b'), 'unsafe folder')
+      for (const section of ['history', 'downloads', 'permissions', 'bookmarks']) {
+        click('[data-section=' + section + ']')
+        await ready()
+        check(library.scrollWidth <= library.clientWidth, section + ' overflow')
+        const panel = find('#library-scroll')
+        check(panel.scrollWidth <= panel.clientWidth, section + ' controls clipped')
+        check(find('#library-close').getBoundingClientRect().right <= innerWidth, 'close offscreen')
+      }
+      library.dispatchEvent(new Event('cancel', { cancelable: true }))
+      await ready()
+      check(!library.open && document.activeElement.id === 'library-btn', 'library lost focus')
+
+      const regressions = []
+      const verify = (condition, message) => { if (!condition) regressions.push(message) }
+      const filter = find('#library-filter')
+      const timers = new Map()
+      const { setTimeout: setTimer, clearTimeout: clearTimer } = window
+      let timerId = -1
+      const fireTimers = () => {
+        for (const [id, callback] of timers) {
+          timers.delete(id)
+          callback()
+        }
+      }
+      const setFilter = value => {
+        filter.value = value
+        filter.dispatchEvent(new Event('input'))
+      }
+      window.setTimeout = (callback, delay, ...args) => {
+        if (delay !== 120) return setTimer(callback, delay, ...args)
+        timers.set(timerId, () => callback(...args))
+        return timerId--
+      }
+      window.clearTimeout = id => {
+        if (!timers.delete(id)) clearTimer(id)
+      }
+      try {
+        click('#library-btn')
+        await ready()
+        const search = holdLibraryRead()
+        setFilter('older filter')
+        fireTimers()
+        setFilter('intermediate filter')
+        fireTimers()
+        setFilter('latest filter')
+        fireTimers()
+        search.resolve()
+        await ready()
+        verify(find('#library-items').textContent.includes('latest filter') &&
+          commands.some(([cmd, arg]) => cmd === 'library' && arg.workspaceId === 'b' &&
+            arg.section === 'bookmarks' && arg.offset === 0 && arg.filter === 'latest filter'),
+        'latest filter was lost during a delayed read')
+        verify(!commands.some(([cmd, arg]) => cmd === 'library' && arg.filter === 'intermediate filter'),
+          'a superseded filter was read')
+
+        click('[data-section=permissions]')
+        await ready()
+        find('#permission-type').value = 'camera'
+        click('[data-section=bookmarks]')
+        await ready()
+        const towardHistory = holdLibraryRead()
+        click('[data-section=history]')
+        setFilter('stale section filter')
+        fireTimers()
+        towardHistory.resolve()
+        await ready()
+        verify(!commands.some(([cmd, arg]) => cmd === 'library' && arg.filter === 'stale section filter') &&
+          filter.value === '', 'queued filter followed the section change')
+
+        find('#bookmark-folder').value = 'Private draft'
+        click('#clear-history')
+        setFilter('stale owner filter')
+        click('#library-close')
+        await ready()
+        verify(!timers.size, 'closing library retained a search timer')
+      } finally {
+        window.setTimeout = setTimer
+        window.clearTimeout = clearTimer
+      }
+
+      const ownerLabel = find('#library-workspace')
+      const cleanLibrary = () => !find('#library-items').textContent && !find('#bookmark-page').textContent
+        && !find('#permission-site').textContent && !find('#library-hint').textContent && !filter.value
+        && find('#permission-type').value === 'notifications' && !find('#bookmark-folder').value
+        && !find('#library-heading').textContent && !find('#library-nav [aria-pressed=true]')
+        && filter.hidden && find('#add-bookmark').hidden && find('#site-settings').hidden
+        && find('#clear-history').hidden && find('#clear-confirm').hidden
+        && find('#library-prev').disabled && find('#library-next').disabled
+      verify(cleanLibrary() && !ownerLabel.textContent && !ownerLabel.dataset.color &&
+        !find('#library-status').textContent, 'close retained the previous library presentation')
+      state.active = 'a'
+      window.publish(state)
+      const firstRead = holdLibraryRead()
+      click('#library-btn')
+      await Promise.resolve()
+      verify(library.open && ownerLabel.textContent === 'Personal' && ownerLabel.dataset.color === 'teal' &&
+        cleanLibrary(), 'new owner was displayed with the previous library presentation')
+      firstRead.reject(Error('synthetic read failure'))
+      await ready()
+      verify(library.open && cleanLibrary() && find('#library-status').classList.contains('issue'),
+        'failed first read left stale controls or lost the error')
+      click('[data-section=permissions]')
+      await ready()
+      verify(!find('#site-settings').hidden && find('#permission-site').textContent === 'https://personal.test',
+        'navigation could not recover from a failed first read')
+      const nextRead = holdLibraryRead()
+      click('[data-section=bookmarks]')
+      nextRead.reject(Error('synthetic read failure'))
+      await ready()
+      verify(cleanLibrary() && find('#library-status').classList.contains('issue'),
+        'failed section read retained the earlier view')
+      click('#library-close')
+      await ready()
+      const failedOpen = holdLibraryRead()
+      click('#library-btn')
+      await Promise.resolve()
+      failedOpen.reject(Error('synthetic read failure'))
+      await ready()
+      click('#library-close')
+      await ready()
+      verify(!library.open && document.activeElement.id === 'library-btn' && !ownerLabel.textContent,
+        'close could not recover from a failed first read')
+      state.active = 'b'
+      window.publish(state)
+      check(!regressions.length, regressions.join(' | '))
+
       click('#manage-workspaces')
       await managerReady(() => find('#workspace-manager').open)
       const manager = find('#workspace-manager')
@@ -239,7 +396,9 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-renderer-'))
 try {
   const src = path.join(__dirname, '../src')
   fs.cpSync(path.join(src, 'brand'), path.join(root, 'brand'), { recursive: true })
-  for (const file of ['style.css', 'ui.js', 'landscape.js', 'manager.css', 'manager.js']) fs.copyFileSync(path.join(src, file), path.join(root, file))
+  for (const file of ['style.css', 'ui.js', 'landscape.js', 'manager.css', 'manager.js', 'library.css', 'library.js']) {
+    fs.copyFileSync(path.join(src, file), path.join(root, file))
+  }
   const html = fs.readFileSync(path.join(src, 'index.html'), 'utf8')
   const index = path.join(root, 'index.html')
   fs.writeFileSync(index, html.replace('<script src="ui.js">', '<script src="fixture.js"></script><script src="ui.js">'))

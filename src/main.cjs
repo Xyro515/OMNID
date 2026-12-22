@@ -1,9 +1,10 @@
 const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, safeStorage, screen, session } = require('electron');
 const { openStore } = require('./storage.cjs');
+const { createServices } = require('./services.cjs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { address, canRun, newTab, newWorkspace, pageURL, pinnedCount, providerURL, reopenURL,
-  usableWorkspace } = require('./core.cjs');
+  permissionOrigin, usableWorkspace } = require('./core.cjs');
 
 const chromeFile = path.join(__dirname, 'index.html');
 const chromeURL = pathToFileURL(chromeFile).href;
@@ -18,6 +19,8 @@ const securePreferences = {
 let win;
 let state;
 let store;
+let services;
+const restoredTabs = new WeakSet();
 let shellReady = false;
 let unsaved = false;
 let pendingWindowBounds;
@@ -92,10 +95,7 @@ function currentWorkspace() {
 function workspaceSession(workspace) {
   if (!workspaceSessions.has(workspace.id)) {
     const partition = session.fromPartition('persist:workspace-' + workspace.id);
-    partition.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-    partition.setPermissionCheckHandler(() => false);
-    partition.setDevicePermissionHandler(() => false);
-    partition.setDisplayMediaRequestHandler((_request, callback) => callback({}));
+    services.install(partition, workspace);
     workspaceSessions.set(workspace.id, partition);
   }
   return workspaceSessions.get(workspace.id);
@@ -142,6 +142,11 @@ function bindShortcuts(contents) {
     } else if (ctrl && !input.shift && /^[1-9]$/.test(key)) {
       const target = workspace.tabs[key === '9' ? workspace.tabs.length - 1 : Number(key) - 1];
       action = () => target && perform('select', target.id);
+    } else if (ctrl && ((!input.shift && ['h', 'j', 'd'].includes(key)) || (input.shift && key === 'o'))) {
+      action = () => {
+        win.webContents.focus();
+        win.webContents.send('library-open', { h: 'history', j: 'downloads', d: 'save', o: 'bookmarks' }[key]);
+      };
     } else if (ctrl && !input.shift && key === 'l') {
       action = focusAddress;
     } else if (ctrl && !input.shift && key === 't') {
@@ -272,6 +277,7 @@ function tabView(workspace, tab) {
   protect(contents, workspace, partition);
   bindShortcuts(contents);
   const paused = tab.error === 'interrupted' || tab.error === 'crashed';
+  let replay = restoredTabs.delete(tab) && !paused ? tab.url : null;
   if (!paused) resetTab(tab);
   view.setVisible(false);
   let pendingURL;
@@ -283,6 +289,9 @@ function tabView(workspace, tab) {
 
   function commit(url, sameDocument = false) {
     if (!isLive() || !url || tab.error) return;
+    const visit = url !== 'about:blank' && url !== replay
+      && (!sameDocument || reopenURL(url) !== reopenURL(tab.url));
+    replay = null;
     const persist = previousURLs.delete(tab) || tab.url !== url || lastError !== null;
     tab.url = url;
     tab.title = tabTitle(url, contents.getTitle());
@@ -292,6 +301,13 @@ function tabView(workspace, tab) {
     focusProviderTab(tab);
     if (!sameDocument && url === pendingURL) pendingURL = undefined;
     publish(persist);
+    if (visit) {
+      try {
+        store.library.visit(workspace.id, url);
+      } catch {
+        reportWriteFailure();
+      }
+    }
   }
 
   contents.on('did-start-navigation', details => {
@@ -332,6 +348,7 @@ function tabView(workspace, tab) {
   });
   contents.on('did-stop-loading', () => {
     if (!isLive()) return;
+    replay = null;
     if (providerFocus?.tabId === tab.id) providerFocus = undefined;
     // A cancelled retry or lazy restore can leave the page view hidden.
     if (!view.getVisible() && tab.url !== 'about:blank' && !tab.error) tab.error = lastError || 'navigation';
@@ -441,7 +458,7 @@ async function retireWorkspace(workspace, deleting) {
       const { response } = await dialog.showMessageBox(win, {
         type: 'warning',
         message: 'Delete workspace ' + workspace.name + '?',
-        detail: 'This removes its tabs, sign-in sessions and other site data.',
+        detail: 'This removes its tabs, library, permissions, sign-in sessions and other site data. Downloaded files stay on disk.',
         buttons: ['Cancel', 'Delete'],
         defaultId: 0,
         cancelId: 0,
@@ -450,6 +467,10 @@ async function retireWorkspace(workspace, deleting) {
           || !canRun(state, 'deleteWorkspace', id)) return false;
     }
 
+    if (services.busy(id)) {
+      dialog.showErrorBox('Download in progress', 'Wait for downloads to finish or cancel them in this workspace first.');
+      return false;
+    }
     const updated = { ...workspace, archived: true, deleting };
     const workspaces = state.workspaces.map(candidate => candidate === workspace ? updated : candidate);
     const active = state.active === id ? workspaces.find(usableWorkspace).id : state.active;
@@ -485,6 +506,7 @@ async function retireWorkspace(workspace, deleting) {
     save(next);
     state = next;
     workspaceSessions.delete(id);
+    services.forget(id);
     publish(false);
     return true;
   } catch {
@@ -595,6 +617,57 @@ function changeTab(workspace, name, arg) {
   return true;
 }
 
+function committedPage(workspace) {
+  const tab = activeTab(workspace);
+  const view = views.get(tab.id);
+  if (tab.error || tab.loading || !view?.getVisible() || tab.url === 'about:blank') return;
+  const page = view.webContents;
+  if (!page.isDestroyed() && page.getURL() === tab.url && !page.isLoadingMainFrame()) return page;
+}
+
+function libraryAction(workspace, name, arg) {
+  const { library } = store;
+  const { id, section, offset } = arg;
+  const owner = workspace.id;
+  const page = committedPage(workspace);
+  const url = page && reopenURL(page.getURL());
+  const origin = url && permissionOrigin(url);
+  switch (name) {
+    case 'library': {
+      if (section === 'downloads') services.flushDownloads(owner);
+      const rows = library.list(owner, section, offset, 31, arg.filter);
+      const more = rows.length > 30;
+      if (more) rows.pop();
+      return {
+        rows: section === 'downloads' ? rows.map(row => services.progress(owner, row)) : rows,
+        more, tabId: workspace.active, url, origin,
+      };
+    }
+    case 'saveBookmark':
+      if (url !== arg.url) return false;
+      return Boolean(library.bookmark(owner, url, arg.folder.trim()));
+    case 'openEntry': {
+      const row = library.lookup(owner, section, id);
+      const target = row && reopenURL(row.url);
+      if (!target || target === 'about:blank') return false;
+      const tab = { ...newTab(), url: target, title: tabTitle(target) };
+      if (!commitWorkspace(workspace, { ...workspace, tabs: [...workspace.tabs, tab], active: tab.id })) return false;
+      show();
+      return true;
+    }
+    case 'clearHistory':
+      library.clearHistory(owner);
+      return true;
+    case 'removeEntry':
+      return library.remove(owner, section, id);
+    case 'cancelDownload':
+      return services.cancel(owner, id);
+    case 'setPermission':
+      if (!origin || origin !== arg.origin || page.mainFrame.origin !== origin) return false;
+      return Boolean(library.setPermission(owner, origin, arg.permission, arg.decision));
+  }
+}
+
 function perform(name, arg) {
   if (!canRun(state, name, arg)) return false;
 
@@ -602,6 +675,19 @@ function perform(name, arg) {
   switch (name) {
     case 'get':
       return state;
+    case 'library':
+    case 'saveBookmark':
+    case 'openEntry':
+    case 'removeEntry':
+    case 'clearHistory':
+    case 'cancelDownload':
+    case 'setPermission':
+      if (workspaceChanges.has(workspace.id)) return false;
+      try {
+        return libraryAction(workspace, name, arg);
+      } catch {
+        throw new Error('Unable to access this workspace library.');
+      }
     case 'manage':
       if (arg) providerFocus = undefined;
       managing = arg;
@@ -772,17 +858,44 @@ async function start() {
   await app.whenReady();
   store = openStore(app.getPath('userData'), freshState, pathStorage);
   state = store.state;
+  services = createServices({
+    library: store.library,
+    currentPage: workspace => {
+      if (managing || win.isDestroyed() || currentWorkspace() !== workspace || !visible?.getVisible()) return;
+      return visible.webContents;
+    },
+    owns: (workspace, contents) => !win.isDestroyed() && !contents.isDestroyed()
+      && !workspaceChanges.has(workspace.id) && !closingContents.has(contents)
+      && workspaceContents.get(workspace.id)?.has(contents),
+    chooseFile: (workspace, name, origin) => dialog.showSaveDialogSync(win, {
+      title: 'Save from ' + origin + ' · ' + workspace.name, defaultPath: path.join(app.getPath('downloads'), name),
+    }),
+    changed: id => {
+      if (shellReady && !win.isDestroyed() && state.active === id) win.webContents.send('downloads-changed');
+    },
+    failed: () => { if (!win.isDestroyed()) reportWriteFailure(); },
+  });
   app.once('will-quit', () => {
     const saved = !unsaved || trySave(state);
     const windowSaved = !pendingWindowBounds || trySaveWindow(pendingWindowBounds);
+    let downloadsSaved = false;
     try {
-      store.close(shellReady && saved && windowSaved);
+      services.flushDownloads();
+      downloadsSaved = true;
+    } catch {
+      console.error('OMNID could not save final download status.');
+    }
+    try {
+      store.close(shellReady && saved && windowSaved && downloadsSaved);
     } catch {
       console.error('OMNID could not finish saving the session.');
     }
   });
   for (const workspace of state.workspaces) {
-    for (const tab of workspace.tabs) resetTab(tab);
+    for (const tab of workspace.tabs) {
+      resetTab(tab);
+      restoredTabs.add(tab);
+    }
   }
   const selected = activeTab(currentWorkspace());
   if (store.unclean && selected.url !== 'about:blank') selected.error = 'interrupted';

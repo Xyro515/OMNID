@@ -7,10 +7,16 @@
   <title>OMNID Web Browser</title>
   <link rel="icon" href="brand/omnid-mark.png">
   <link rel="stylesheet" href="manager.css">
+  <link rel="stylesheet" href="library.css">
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="books" viewBox="0 0 24 24"><path d="M4 4v16m4-16v16m4-14v14m3-16 5 15"/></symbol>
+    <symbol id="bookmark" viewBox="0 0 24 24"><path d="M6 4q0-1 1-1h10q1 0 1 1v17l-6-4-6 4Z"/></symbol>
+    <symbol id="recent" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1 7M3 5v5h5m4-3v5l3 2"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5Z"/><path d="m9 12 2 2 4-5"/></symbol>
     <symbol id="account" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></symbol>
     <symbol id="external" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
     <symbol id="google-mark" viewBox="0 0 24 24" aria-hidden="true">
@@ -36,6 +42,9 @@
   <aside aria-label="Workspaces">
     <div class="logo" title="OMNID Web Browser"><img src="brand/omnid-mark.png" alt="OMNID" draggable="false"></div>
     <div id="spaces"></div>
+    <button id="library-btn" title="Workspace library" aria-label="Workspace library" aria-haspopup="dialog">
+      <svg aria-hidden="true"><use href="#books"/></svg>
+    </button>
     <button id="manage-workspaces" title="Manage workspaces" aria-label="Manage workspaces" aria-haspopup="dialog">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
         <rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/>
@@ -53,8 +62,13 @@
       <button type="button" id="forward" aria-label="Forward" title="Forward (Alt+Right)"><svg class="flip"><use href="#arrow"/></svg></button>
       <button type="button" id="reload" aria-label="Reload"><svg><use href="#refresh"/></svg></button>
       <div class="omnibox">
-        <svg id="site-icon" aria-hidden="true"><use href="#search"/></svg>
+        <button id="site-permissions" type="button" title="Site permissions" aria-label="Site permissions" aria-haspopup="dialog">
+          <svg id="site-icon" aria-hidden="true"><use href="#search"/></svg>
+        </button>
         <input id="address" aria-label="Search or enter URL" placeholder="Search or enter URL" autocomplete="off" spellcheck="false" maxlength="8191">
+        <button type="button" id="star-tab" aria-label="Bookmark this page" title="Bookmark this page (Ctrl+D)" aria-haspopup="dialog">
+          <svg aria-hidden="true"><use href="#bookmark"/></svg>
+        </button>
         <button aria-label="Go" title="Go"><svg class="flip"><use href="#arrow"/></svg></button>
       </div>
       <button type="button" id="workspace-label" aria-haspopup="dialog"></button>
@@ -132,6 +146,10 @@
       <dt>Reload / stop</dt><dd>Ctrl + R / Esc</dd>
       <dt>Zoom in / out / reset</dt><dd>Ctrl + plus / minus / 0</dd>
       <dt>Fullscreen</dt><dd>F11</dd>
+      <dt>Bookmark this page</dt><dd>Ctrl + D</dd>
+      <dt>Bookmarks</dt><dd>Ctrl + Shift + O</dd>
+      <dt>History</dt><dd>Ctrl + H</dd>
+      <dt>Downloads</dt><dd>Ctrl + J</dd>
     </dl>
   </dialog>
   <script src="landscape.js"></script>
@@ -204,6 +222,51 @@
     </section>
   </dialog>
   <script src="manager.js"></script>
+  <dialog id="library-dialog" aria-labelledby="library-title">
+    <nav id="library-nav" aria-label="Library sections">
+      <h2 id="library-title">Library</h2>
+      <div id="library-workspace"></div>
+      <button data-section="bookmarks"><svg><use href="#bookmark"/></svg>Bookmarks</button>
+      <button data-section="history"><svg><use href="#recent"/></svg>History</button>
+      <button data-section="downloads"><svg><use href="#download"/></svg>Downloads</button>
+      <button data-section="permissions"><svg><use href="#shield"/></svg>Permissions</button>
+    </nav>
+    <section id="library-main" aria-labelledby="library-heading">
+      <div class="library-bar">
+        <h2 id="library-heading"></h2>
+        <input type="search" id="library-filter" hidden maxlength="100" autocomplete="off">
+        <button id="clear-history" hidden>Clear history…</button>
+        <button id="library-close" aria-label="Close library" title="Close (Esc)"><svg><use href="#cross"/></svg></button>
+      </div>
+      <div id="library-scroll">
+        <form id="add-bookmark" hidden>
+          <label for="bookmark-folder" id="bookmark-page"></label>
+          <div><input id="bookmark-folder" maxlength="60" aria-label="Bookmark folder" placeholder="Folder (optional)" autocomplete="off">
+          <button class="primary">Save bookmark</button></div>
+        </form>
+        <form id="site-settings" hidden>
+          <strong id="permission-site"></strong>
+          <div><select id="permission-type" aria-label="Permission">
+            <option value="notifications">Notifications</option><option value="geolocation">Location</option>
+            <option value="camera">Camera</option><option value="microphone">Microphone</option>
+          </select>
+          <button value="block">Block</button><button value="allow" class="primary">Allow</button></div>
+        </form>
+        <div id="library-hint"></div>
+        <div id="clear-confirm" hidden>
+          <p>Clear all visits from this workspace?</p>
+          <button id="keep-history">Cancel</button><button id="erase-history">Clear all visits</button>
+        </div>
+        <div id="library-items"></div>
+      </div>
+      <div class="library-bar library-footer">
+        <span id="library-status" role="status"></span>
+        <button id="library-prev" aria-label="Previous page"><svg><use href="#arrow"/></svg></button>
+        <button id="library-next" aria-label="Next page"><svg class="flip"><use href="#arrow"/></svg></button>
+      </div>
+    </section>
+  </dialog>
+  <script src="library.js"></script>
   <script src="ui.js"></script>
 </body>
 </html>
