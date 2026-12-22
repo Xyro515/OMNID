@@ -111,6 +111,7 @@ header { margin-left: var(--rail); height: var(--chrome); background: var(--pane
 #workspace-form button, #failure button { width: auto; padding: 0 16px; }
 .primary, #search-form button { background: var(--accent); color: #160b12; font-weight: 600; }
 .primary:hover:enabled, #search-form button:hover { background: #ff7894; color: #160b12; }
+.primary:focus-visible { outline: 2px solid #fafaff; outline-offset: 3px; }
 main { position: fixed; inset: var(--chrome) 0 0 var(--rail); background: #101014; }
 #home, #failure { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; }
 #home { background: #100f21; overflow: hidden; }

@@ -3,6 +3,7 @@ const { once } = require('node:events')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const { DatabaseSync } = require('node:sqlite')
 const { setTimeout: delay } = require('node:timers/promises')
 const { app, dialog, session, WebContentsView } = require('electron')
 
@@ -183,25 +184,18 @@ async function check() {
       await expectMarker(page(), 'two')
       assert.equal(nested.isDestroyed(), false)
       answer = 1
-      // Inject a failed metadata write before clearing any real browser data.
+      // A competing writer must block the deletion marker before any site data is cleared.
       await click('manage-workspaces')
       await until('manager opened for deletion', () => evaluate('document.querySelector("#workspace-manager").open'))
-      const rename = fs.renameSync
-      let injected = false
+      const writer = new DatabaseSync(path.join(profile, 'workspaces.sqlite'))
       try {
-        fs.renameSync = (src, dest) => {
-          if (dest === path.join(profile, 'workspaces.json')) {
-            injected = true
-            throw Error('synthetic metadata failure')
-          }
-          return rename(src, dest)
-        }
+        writer.exec('BEGIN IMMEDIATE')
         await click('delete-workspace')
         await until('failed deletion message', () => evaluate('document.querySelector("#manager-message").textContent.includes("Deletion failed")'))
+        writer.exec('ROLLBACK')
       } finally {
-        fs.renameSync = rename
+        writer.close()
       }
-      assert.ok(injected)
       assert.equal((await workspace()).id, second.id)
       assert.equal((await workspace()).deleting, false)
       assert.equal(nested.isDestroyed(), false)
@@ -221,7 +215,14 @@ async function check() {
     }
     await checkPartition(partition(ids.second), null)
     await checkPartition(session.defaultSession, 'control')
-    assert.equal(fs.readFileSync(path.join(profile, 'workspaces.json'), 'utf8').includes(ids.second), false)
+    const db = new DatabaseSync(path.join(profile, 'workspaces.sqlite'), { readOnly: true })
+    try {
+      assert.equal(db.prepare('SELECT 1 FROM workspaces WHERE id=?').get(ids.second), undefined)
+      assert.equal(db.prepare('SELECT 1 FROM tabs WHERE workspace_id=?').get(ids.second), undefined)
+      assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
+    } finally {
+      db.close()
+    }
     if (step === 'delete') {
       assert.equal(await command('create', 'Studio'), true)
       assert.notEqual((await workspace()).id, ids.second)

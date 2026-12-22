@@ -1,8 +1,8 @@
-const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, safeStorage, session } = require('electron');
-const fs = require('node:fs');
+const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, safeStorage, screen, session } = require('electron');
+const { openStore } = require('./storage.cjs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { address, canRun, newTab, newWorkspace, pageURL, pinnedCount, providerURL, reopenURL, restore, snapshot,
+const { address, canRun, newTab, newWorkspace, pageURL, pinnedCount, providerURL, reopenURL,
   usableWorkspace } = require('./core.cjs');
 
 const chromeFile = path.join(__dirname, 'index.html');
@@ -17,9 +17,12 @@ const securePreferences = {
 
 let win;
 let state;
-let stateFile;
+let store;
+let shellReady = false;
+let unsaved = false;
+let pendingWindowBounds;
 let visible;
-let lastSnapshot;
+const previousURLs = new WeakMap();
 let managing = false;
 let providerFocus;
 const views = new Map();
@@ -35,31 +38,21 @@ function freshState() {
   return { active: personal.id, searchEngine: 'google', workspaces: [personal, work] };
 }
 
-function readState() {
-  let raw;
-  try {
-    raw = fs.readFileSync(stateFile, 'utf8');
-  } catch (error) {
-    if (error.code === 'ENOENT') return freshState();
-    throw error;
-  }
-
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-  }
-  return restore(parsed, pathStorage);
+function save(nextState) {
+  // A failed load has a retry target, but only successful navigations belong in restoration.
+  store.save({
+    ...nextState,
+    workspaces: nextState.workspaces.map(workspace => ({
+      ...workspace,
+      tabs: workspace.tabs.map(tab => previousURLs.has(tab) ? { ...tab, url: previousURLs.get(tab) } : tab),
+    })),
+  });
+  unsaved = false;
 }
 
-function save(nextState = state, flush = false) {
-  const serialized = JSON.stringify(snapshot(nextState, pathStorage), null, 2);
-  if (serialized === lastSnapshot) return;
-  const temporary = stateFile + '.' + process.pid + '.tmp';
-  fs.writeFileSync(temporary, serialized, { flush });
-  fs.renameSync(temporary, stateFile);
-  lastSnapshot = serialized;
+function reportWriteFailure() {
+  dialog.showErrorBox('OMNID couldn’t save changes',
+    'Check free disk space and access to your profile. Try the action again. Some changes may be lost on restart.');
 }
 
 function trySave(nextState) {
@@ -67,13 +60,29 @@ function trySave(nextState) {
     save(nextState);
     return true;
   } catch {
+    const notify = !unsaved && !pendingWindowBounds;
+    unsaved = true;
+    if (notify) reportWriteFailure();
     return false;
   }
 }
 
-function publish(persist = true) {
-  if (persist) save();
-  if (!win.isDestroyed()) win.webContents.send('state', state);
+function trySaveWindow(bounds) {
+  try {
+    store.saveWindow(bounds);
+    pendingWindowBounds = undefined;
+    return true;
+  } catch {
+    const notify = !unsaved && !pendingWindowBounds;
+    pendingWindowBounds = bounds;
+    if (notify) reportWriteFailure();
+    return false;
+  }
+}
+
+function publish(persist = false) {
+  if (persist) trySave(state);
+  if (shellReady && !win.isDestroyed()) win.webContents.send('state', state);
 }
 
 function currentWorkspace() {
@@ -137,8 +146,7 @@ function bindShortcuts(contents) {
       action = focusAddress;
     } else if (ctrl && !input.shift && key === 't') {
       action = () => {
-        perform('tab');
-        focusAddress();
+        if (perform('tab')) focusAddress();
       };
     } else if (ctrl && !input.shift && key === 'w') {
       action = () => perform('close', tab.id);
@@ -263,7 +271,8 @@ function tabView(workspace, tab) {
   views.set(tab.id, view);
   protect(contents, workspace, partition);
   bindShortcuts(contents);
-  resetTab(tab);
+  const paused = tab.error === 'interrupted' || tab.error === 'crashed';
+  if (!paused) resetTab(tab);
   view.setVisible(false);
   let pendingURL;
   let lastError = null;
@@ -274,7 +283,7 @@ function tabView(workspace, tab) {
 
   function commit(url, sameDocument = false) {
     if (!isLive() || !url || tab.error) return;
-    const persist = tab.url !== url || lastError !== null;
+    const persist = previousURLs.delete(tab) || tab.url !== url || lastError !== null;
     tab.url = url;
     tab.title = tabTitle(url, contents.getTitle());
     lastError = null;
@@ -311,6 +320,7 @@ function tabView(workspace, tab) {
     if (!isLive() || !isMainFrame || code === -3 || !tab.loading || !failedURL || failedURL !== pendingURL) return;
     if (providerFocus?.tabId === tab.id) providerFocus = undefined;
     pendingURL = undefined;
+    if (!previousURLs.has(tab)) previousURLs.set(tab, tab.url);
     tab.url = failedURL;
     tab.title = tabTitle(failedURL);
     tab.error = code <= -200 && code > -300 ? 'certificate' : 'navigation';
@@ -324,13 +334,25 @@ function tabView(workspace, tab) {
     if (!isLive()) return;
     if (providerFocus?.tabId === tab.id) providerFocus = undefined;
     // A cancelled retry or lazy restore can leave the page view hidden.
-    if (!view.getVisible() && tab.url !== 'about:blank') tab.error = lastError || 'navigation';
+    if (!view.getVisible() && tab.url !== 'about:blank' && !tab.error) tab.error = lastError || 'navigation';
     pendingURL = undefined;
     tab.loading = false;
     updateHistory(tab, contents);
     publish(false);
   });
-  contents.loadURL(tab.url).catch(() => {});
+  contents.on('render-process-gone', (_event, details) => {
+    if (!isLive() || details.reason === 'clean-exit') return;
+    const selected = visible === view;
+    closeTabView(tab.id);
+    resetTab(tab);
+    tab.url = reopenURL(previousURLs.get(tab) ?? tab.url) || 'about:blank';
+    previousURLs.delete(tab);
+    tab.title = tabTitle(tab.url);
+    if (tab.url !== 'about:blank') tab.error = 'crashed';
+    if (selected && win.isFocused()) win.webContents.focus();
+    show();
+  });
+  if (!paused) contents.loadURL(tab.url).catch(() => {});
   return view;
 }
 
@@ -379,7 +401,7 @@ function focusProviderTab(tab) {
   }
 }
 
-function show(persist = false) {
+function show() {
   if (win.isDestroyed()) return;
   const workspace = currentWorkspace();
   const tab = activeTab(workspace);
@@ -387,7 +409,7 @@ function show(persist = false) {
   attach(managing ? undefined : tabView(workspace, tab));
   layout();
   focusProviderTab(tab);
-  publish(persist);
+  publish();
 }
 
 function releaseTabView(id) {
@@ -432,13 +454,18 @@ async function retireWorkspace(workspace, deleting) {
     const workspaces = state.workspaces.map(candidate => candidate === workspace ? updated : candidate);
     const active = state.active === id ? workspaces.find(usableWorkspace).id : state.active;
     // Record pending deletion before touching Chromium data.
-    save({ ...state, active, workspaces }, deleting);
+    save({ ...state, active, workspaces });
     pendingDeletion = deleting;
     Object.assign(workspace, updated);
     state.active = active;
 
     for (const tab of workspace.tabs) {
       releaseTabView(tab.id);
+      if (previousURLs.has(tab)) {
+        tab.url = previousURLs.get(tab);
+        tab.title = tabTitle(tab.url);
+        previousURLs.delete(tab);
+      }
       resetTab(tab);
     }
     show();
@@ -455,7 +482,7 @@ async function retireWorkspace(workspace, deleting) {
     await partition.closeAllConnections();
     if (!state.workspaces.includes(workspace) || !workspace.deleting) return false;
     const next = { ...state, workspaces: state.workspaces.filter(candidate => candidate !== workspace) };
-    save(next, true);
+    save(next);
     state = next;
     workspaceSessions.delete(id);
     publish(false);
@@ -520,6 +547,54 @@ function commitWorkspace(workspace, updated) {
   return true;
 }
 
+function changeTab(workspace, name, arg) {
+  const next = { ...workspace, tabs: [...workspace.tabs] };
+  const tabs = next.tabs;
+  const index = tabs.findIndex(tab => tab.id === arg);
+  const source = tabs[index];
+  switch (name) {
+    case 'tab':
+    case 'duplicate': {
+      const tab = newTab();
+      if (source) {
+        Object.assign(tab, { url: source.url, title: source.title });
+        if (previousURLs.has(source)) previousURLs.set(tab, previousURLs.get(source));
+        tabs.splice(Math.max(index + 1, pinnedCount(workspace)), 0, tab);
+      } else tabs.push(tab);
+      next.active = tab.id;
+      break;
+    }
+    case 'select':
+      next.active = arg;
+      break;
+    case 'close':
+      removeTab(next, arg);
+      break;
+    case 'pin': {
+      tabs.splice(index, 1);
+      const staged = { ...source, pinned: !source.pinned };
+      if (previousURLs.has(source)) previousURLs.set(staged, previousURLs.get(source));
+      tabs.splice(pinnedCount(next), 0, staged);
+      break;
+    }
+    case 'move': {
+      const [tab] = tabs.splice(tabs.findIndex(candidate => candidate.id === arg.id), 1);
+      tabs.splice(arg.toIndex, 0, tab);
+      break;
+    }
+  }
+  if (!commitWorkspace(workspace, next)) return false;
+  if (name === 'pin') {
+    // Keep the tab object captured by its live navigation handlers.
+    if (source.pinned) delete source.pinned;
+    else source.pinned = true;
+    tabs[tabs.findIndex(tab => tab.id === arg)] = source;
+  }
+  if (name === 'close') closeTabView(arg);
+  show();
+  return true;
+}
+
 function perform(name, arg) {
   if (!canRun(state, name, arg)) return false;
 
@@ -574,46 +649,20 @@ function perform(name, arg) {
       show();
       return true;
     }
-    case 'tab': {
-      const tab = newTab();
-      workspace.tabs.push(tab);
-      workspace.active = tab.id;
-      break;
-    }
+    case 'tab':
     case 'select':
-      workspace.active = arg;
-      break;
     case 'close':
-      closeTabView(arg);
-      removeTab(workspace, arg);
-      break;
-    case 'pin': {
-      const index = workspace.tabs.findIndex(tab => tab.id === arg);
-      const [tab] = workspace.tabs.splice(index, 1);
-      if (tab.pinned) delete tab.pinned;
-      else tab.pinned = true;
-      workspace.tabs.splice(pinnedCount(workspace), 0, tab);
-      break;
-    }
-    case 'duplicate': {
-      const index = workspace.tabs.findIndex(tab => tab.id === arg);
-      const source = workspace.tabs[index];
-      const tab = { ...newTab(), url: source.url, title: source.title };
-      workspace.tabs.splice(Math.max(index + 1, pinnedCount(workspace)), 0, tab);
-      workspace.active = tab.id;
-      break;
-    }
-    case 'move': {
-      const index = workspace.tabs.findIndex(tab => tab.id === arg.id);
-      const [tab] = workspace.tabs.splice(index, 1);
-      workspace.tabs.splice(arg.toIndex, 0, tab);
-      break;
-    }
+    case 'pin':
+    case 'duplicate':
+    case 'move':
+      return changeTab(workspace, name, arg);
     case 'moveToWorkspace': {
       const source = workspace.tabs.find(tab => tab.id === arg.id);
       const target = state.workspaces.find(candidate => candidate.id === arg.workspaceId);
       const url = reopenURL(source.url);
       const tab = { ...newTab(), url, title: tabTitle(url) };
+      // The source workspace's earlier address stays in that workspace.
+      if (previousURLs.has(source)) previousURLs.set(tab, 'about:blank');
       const remaining = { ...workspace, tabs: [...workspace.tabs] };
       removeTab(remaining, source.id);
       const destination = { ...target, tabs: [...target.tabs, tab], active: tab.id };
@@ -634,6 +683,7 @@ function perform(name, arg) {
       openTabMenu(workspace, arg);
       return true;
     case 'searchEngine':
+      if (!trySave({ ...state, searchEngine: arg })) return false;
       state.searchEngine = arg;
       publish();
       return true;
@@ -673,32 +723,74 @@ function perform(name, arg) {
       return true;
     }
   }
-  show(true);
-  return true;
+  return false;
+}
+
+function windowBounds(saved) {
+  if (!saved || ![saved.x, saved.y, saved.width, saved.height].every(n =>
+    Number.isSafeInteger(n) && Math.abs(n) < 100000)) return { width: 1280, height: 820 };
+  const area = screen.getDisplayMatching(saved).workArea;
+  const width = Math.max(640, Math.min(saved.width, area.width));
+  const height = Math.max(420, Math.min(saved.height, area.height));
+  return {
+    x: Math.max(area.x, Math.min(saved.x, area.x + area.width - width)),
+    y: Math.max(area.y, Math.min(saved.y, area.y + area.height - height)),
+    width, height,
+  };
+}
+
+function trackWindow() {
+  let pending;
+  let last = store.windowState;
+  function record() {
+    clearTimeout(pending);
+    if (win.isDestroyed() || win.isFullScreen() || win.isMinimized()) return;
+    const bounds = { ...win.getNormalBounds(), maximized: win.isMaximized() };
+    // Conversions to and from Windows display pixels can round up by one or two DIPs.
+    // Don't accumulate that difference every time the browser reopens.
+    if (last && ['x', 'y', 'width', 'height'].every(key => Math.abs(bounds[key] - last[key]) <= 2)) {
+      if (bounds.maximized === last.maximized) {
+        pendingWindowBounds = undefined;
+        return;
+      }
+      const maximized = bounds.maximized;
+      Object.assign(bounds, last, { maximized });
+    }
+    if (trySaveWindow(bounds)) last = bounds;
+  }
+  for (const event of ['resize', 'move', 'maximize', 'unmaximize', 'leave-full-screen']) {
+    win.on(event, () => {
+      clearTimeout(pending);
+      pending = setTimeout(record, 200);
+    });
+  }
+  win.on('close', record);
+  win.on('closed', () => clearTimeout(pending));
 }
 
 async function start() {
   await app.whenReady();
-  stateFile = path.join(app.getPath('userData'), 'workspaces.json');
-  state = readState();
-  if (!state) {
-    dialog.showErrorBox(
-      'Identity Browser could not read workspace state',
-      'Repair the workspace file before reopening, or move it elsewhere to start fresh. ' +
-      'The original file may contain private browsing data. Keep it private.\n\n' + stateFile,
-    );
-    app.quit();
-    return;
-  }
-  save();
+  store = openStore(app.getPath('userData'), freshState, pathStorage);
+  state = store.state;
+  app.once('will-quit', () => {
+    const saved = !unsaved || trySave(state);
+    const windowSaved = !pendingWindowBounds || trySaveWindow(pendingWindowBounds);
+    try {
+      store.close(shellReady && saved && windowSaved);
+    } catch {
+      console.error('OMNID could not finish saving the session.');
+    }
+  });
   for (const workspace of state.workspaces) {
     for (const tab of workspace.tabs) resetTab(tab);
   }
+  const selected = activeTab(currentWorkspace());
+  if (store.unclean && selected.url !== 'about:blank') selected.error = 'interrupted';
   const windows = process.platform === 'win32';
   if (windows) Menu.setApplicationMenu(null);
+  const bounds = windowBounds(store.windowState);
   win = new BrowserWindow({
-    width: 1280,
-    height: 820,
+    ...bounds,
     minWidth: 640,
     minHeight: 420,
     backgroundColor: '#101014',
@@ -710,6 +802,10 @@ async function start() {
     }),
     webPreferences: { ...securePreferences, preload: path.join(__dirname, 'preload.cjs') },
   });
+  // Windows' initial frame can include extra title-bar insets at fractional display scaling.
+  if (store.windowState) win.setBounds(bounds);
+  if (store.windowState?.maximized === true) win.maximize();
+  trackWindow();
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.on('before-mouse-event', (_event, mouse) => {
@@ -717,7 +813,25 @@ async function start() {
   });
   bindShortcuts(win.webContents);
   ipcMain.handle('command', command);
-  win.webContents.once('did-finish-load', () => show());
+  let recoveredShell = false;
+  win.webContents.on('render-process-gone', (_event, details) => {
+    if (win.isDestroyed() || details.reason === 'clean-exit') return;
+    shellReady = false;
+    managing = false;
+    providerFocus = undefined;
+    attach(undefined);
+    if (recoveredShell) {
+      dialog.showErrorBox('OMNID stopped responding', 'Reopen OMNID to recover the last saved tabs.');
+      app.quit();
+      return;
+    }
+    recoveredShell = true;
+    win.loadFile(chromeFile);
+  });
+  win.webContents.on('did-finish-load', () => {
+    shellReady = true;
+    show();
+  });
   win.loadFile(chromeFile);
   win.on('blur', () => { providerFocus = undefined; });
   win.on('resize', layout);
@@ -732,7 +846,10 @@ if (!app.hasSingleInstanceLock() && !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   start().catch(() => {
-    console.error('Unable to start Identity Browser.');
+    dialog.showErrorBox('OMNID couldn’t open your workspace data',
+      'Close other instances and check disk space and profile access. If the problem continues, ' +
+      'repair the metadata before reopening. Keep workspaces.sqlite, its companion files and any ' +
+      'legacy workspaces.json private.\n\n' + app.getPath('userData'));
     app.quit();
   });
   app.on('window-all-closed', () => app.quit());

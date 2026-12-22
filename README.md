@@ -2,7 +2,7 @@
 
 Run `npm.cmd start` from the project directory to open OMNID on Windows. A fresh profile starts with **Personal** and **Work**. Each workspace has its own tabs, cookies and site storage.
 
-[Phase 03](docs/phase-03.md) adds account setup and identifies the workspace and site in popup titles. [Phase 02](docs/phase-02.md) covers workspace management and isolation. [Phase 01](docs/phase-01.md) covers navigation and tabs. [Phase 00](docs/phase-00.md) records the initial two-account Google and ChatGPT checks.
+[Phase 04](docs/phase-04.md) adds SQLite storage and crash recovery. [Phase 03](docs/phase-03.md) covers account setup and identifies the workspace and site in popup titles. [Phase 02](docs/phase-02.md) covers workspace management and isolation. [Phase 01](docs/phase-01.md) covers navigation and tabs. [Phase 00](docs/phase-00.md) records the initial two-account Google and ChatGPT checks.
 
 ![Account setup in the Personal workspace](docs/phase-03.png)
 
@@ -42,12 +42,13 @@ Use Node.js 24 from the project directory. For a fresh checkout, run `npm.cmd ci
 
 | PowerShell command | What it checks |
 | --- | --- |
-| `npm.cmd test` | Address handling, tab and workspace commands, restore validation, metadata privacy and the manual test launcher |
-| `npm.cmd run test:renderer` | Browser controls in installed Chrome or Edge at two widths using a simulated preload bridge. Set `CHROME_EXE` to select another installed Chromium executable. |
+| `npm.cmd test` | SQLite migration and rollback, privacy, restoration, tab and workspace commands, and manual launchers |
+| `npm.cmd run test:renderer` | Browser controls in installed Chrome or Edge at three window sizes using a simulated preload bridge. Set `CHROME_EXE` to select another installed Chromium executable. |
 | `npm.cmd run test:electron` | Workspace and popup isolation, navigation, permissions, synthetic logout and restart |
 | `npm.cmd run test:tabs` | Window resizing, keyboard shortcuts, navigation, stop and retry, duplication, ordering, pinning and restart |
 | `npm.cmd run test:workspaces` | Tab transfer, archiving, restart, nested popup cleanup, deletion and isolation across three launches |
 | `npm.cmd run test:onboarding` | Provider buttons redirected to local fixtures, popup titles, focus, labels, restart and isolated sign-out |
+| `npm.cmd run test:recovery` | Legacy migration, forced exit during a transaction, window and tab recovery, renderer crashes and newer schema refusal |
 
 Each Electron suite uses a loopback site and a disposable profile. The suites require the installed Electron module or an absolute path in `ELECTRON_EXE`. The tabs test deliberately interrupts a local response to exercise the error screen.
 
@@ -55,12 +56,12 @@ Each Electron suite uses a loopback site and a disposable profile. The suites re
 
 Run `npm.cmd run phase03:auth` for the [two-workspace setup check](docs/phase-03.md#manual-check). It uses a separate profile in `%LOCALAPPDATA%\OMNID Phase 03` and starts on a local new tab on first use. Close every test window and run the same command to check restart persistence. The earlier [Phase 00 launcher](docs/phase-00.md#manual-decision-procedure) uses its own profile.
 
-## Storage
+## Storage and recovery
 
-Each workspace uses a persistent Chromium session keyed by its UUID. The main process saves tab order, pins, search preference, workspace names, colors, optional account labels, archive status, active selections, and restore addresses to `workspaces.json` in the Electron user data directory. Treat that directory as private. Site storage lives in Chromium partitions.
+OMNID opens the active tab and loads the other tabs as you select them. After an unexpected exit, the current site waits for **Restore tab**. If one page crashes, use **Reload tab** or **Ctrl+R**. Forms and unsaved edits may be lost.
 
-The file keeps origins in plaintext. It omits queries, fragments, and page titles. On Windows the app uses Electron safe storage for ordinary paths when available. Legacy URLs, recognized sensitive routes such as invitations and sign-in callbacks, and unreadable encrypted paths reopen at the site's root. A site may use private URLs that the route filter does not recognize.
+The main process saves workspace and tab metadata, search preference and window bounds in `workspaces.sqlite` in the Electron profile. Chromium keeps cookies and site storage in a separate persistent partition for each workspace ID. Keep the profile private.
 
-If the app reports invalid metadata, keep the original private. Close the app and repair the file, or move it to a private backup location before restarting. Starting without it creates new workspace IDs. The new workspaces cannot see the old partitions.
+On first use, OMNID imports any valid `workspaces.json` once and leaves that file unchanged. The old file can still contain personal information. Keep `workspaces.sqlite.cutover` with the database. If startup reports a storage problem, close the app and follow the [recovery guidance](docs/phase-04.md#when-storage-is-unavailable). Removing individual files or opening the profile in an older version can make workspaces inaccessible or bring back stale data.
 
-The shell uses plain JavaScript and CSS. Packaging, SQLite and later features remain on the [roadmap](docs/master-plan.md).
+The shell uses plain JavaScript and CSS. SQLite comes with the installed runtime. See the [roadmap](docs/master-plan.md) for later phases.

@@ -22,11 +22,13 @@ function fixture() {
   const commands = []
   let deleteResult = 'cancel'
   let allowLaunch = false
+  let canSave = true
   window.browser = {
     command: async (cmd, arg) => {
       if (cmd === 'get') return state
       commands.push([cmd, arg])
       if (cmd === 'openProvider') return allowLaunch
+      if (cmd === 'searchEngine') return canSave
       if (cmd === 'deleteWorkspace') {
         if (deleteResult === 'disk-error') throw Error('synthetic write failure')
         if (deleteResult === 'pending') state.workspaces.find(w => w.id === arg).deleting = true
@@ -103,6 +105,20 @@ function fixture() {
       active.tabs[0].error = 'Offline'
       window.publish(state)
       check(!find('#failure').hidden, 'missing error page')
+      for (const [error, action] of [['interrupted', 'Restore tab'], ['crashed', 'Reload tab']]) {
+        Object.assign(active.tabs[0], { error, pinned: true })
+        window.publish(state)
+        check(find('#retry').textContent === action, 'missing recovery action')
+        check(!find('#failure').hidden && find('#return').hidden, 'wrong crash recovery controls')
+        check(find('#tab-two').getAttribute('aria-label').includes(action), 'missing pinned recovery status')
+        const rect = find('#retry').getBoundingClientRect()
+        check(rect.top > 98 && rect.bottom < innerHeight && rect.width > 60, 'recovery action clipped')
+        click('#retry')
+        issued('reload')
+      }
+      Object.assign(active.tabs[0], { error: 'certificate', pinned: false })
+      window.publish(state)
+      check(find('#reason').textContent.includes('certificate') && !find('#return').hidden, 'stale crash state')
       active.tabs.push(...Array.from({length: 18}, (_, i) => ({...tab, id: 'extra' + i})))
       active.tabs[1].url = 'about:blank'
       active.active = 'extra0'
@@ -115,6 +131,11 @@ function fixture() {
       find('#engine').value = 'bing'
       find('#engine').dispatchEvent(new Event('change'))
       issued('searchEngine', 'bing')
+      canSave = false
+      find('#engine').value = 'duckduckgo'
+      await find('#engine').onchange({ target: find('#engine') })
+      check(find('#engine').value === 'google', 'failed preference remained selected')
+      canSave = true
       find('#query').value = 'local fixture'
       find('#search-form').requestSubmit()
       issued('navigate', 'local fixture')
@@ -223,14 +244,14 @@ try {
   const index = path.join(root, 'index.html')
   fs.writeFileSync(index, html.replace('<script src="ui.js">', '<script src="fixture.js"></script><script src="ui.js">'))
   fs.writeFileSync(path.join(root, 'fixture.js'), '(' + fixture.toString() + ')()')
-  for (const width of [640, 1280]) {
+  for (const [width, height] of [[640, 420], [640, 820], [1280, 820]]) {
     const dom = execFileSync(chrome, [
       '--headless', '--disable-background-networking', '--no-first-run', '--no-default-browser-check',
-      '--user-data-dir=' + path.join(root, 'profile'), '--window-size=' + width + ',820',
+      '--user-data-dir=' + path.join(root, 'profile'), '--window-size=' + width + ',' + height,
       '--dump-dom', pathToFileURL(index).href
     ], { windowsHide: true, timeout: 20000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-    assert.equal(dom.match(/data-result="([^"]*)"/)?.[1], 'pass', 'Renderer at width ' + width)
-    console.log('Passed renderer controls at width ' + width)
+    assert.equal(dom.match(/data-result="([^"]*)"/)?.[1], 'pass', 'Renderer at ' + width + 'x' + height)
+    console.log('Passed renderer controls at ' + width + 'x' + height)
   }
 } finally {
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })

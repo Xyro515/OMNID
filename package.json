@@ -7,12 +7,13 @@
     "start": "electron .",
     "phase03:auth": "electron scripts/phase03-auth.cjs",
     "phase00:auth": "electron scripts/phase00-auth.cjs",
-    "test": "node --test tests/core.test.cjs tests/auth-launcher.test.cjs",
+    "test": "node --test tests/core.test.cjs tests/auth-launcher.test.cjs tests/storage.test.cjs",
     "test:renderer": "node tests/renderer.cjs",
     "test:electron": "node tests/electron-smoke.cjs",
     "test:tabs": "node tests/electron-smoke.cjs --tabs",
     "test:workspaces": "node tests/electron-smoke.cjs --workspaces",
-    "test:onboarding": "node tests/electron-smoke.cjs --onboarding"
+    "test:onboarding": "node tests/electron-smoke.cjs --onboarding",
+    "test:recovery": "node tests/electron-smoke.cjs --recovery"
   },
   "devDependencies": {
     "electron": "45.8.2"

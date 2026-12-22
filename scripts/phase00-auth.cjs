@@ -21,7 +21,8 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   const file = path.join(profile, 'workspaces.json');
-  if (!fs.existsSync(file)) {
+  const database = path.join(profile, 'workspaces.sqlite');
+  if (![file, database, database + '.cutover', database + '.pending'].some(name => fs.existsSync(name))) {
     const workspaces = [accountWorkspace('Personal'), accountWorkspace('Work')];
     const initial = snapshot({ active: workspaces[0].id, workspaces });
     const temp = file + '.' + randomUUID() + '.tmp';

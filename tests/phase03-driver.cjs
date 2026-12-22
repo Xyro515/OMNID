@@ -57,7 +57,7 @@ async function check() {
   const click = id => evaluate('document.getElementById(' + JSON.stringify(id) + ').click()')
   const partition = w => session.fromPartition('persist:workspace-' + w.id)
   const page = () => view().webContents
-  const stateFile = path.join(profile, 'workspaces.json')
+  const stateFile = path.join(profile, 'workspaces.sqlite')
   const fixtureFile = path.join(profile, 'expected.json')
   const [personal, work] = (await command('get')).workspaces
   const idle = () => view()?.getVisible() && !page().isLoading()

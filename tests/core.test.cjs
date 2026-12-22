@@ -162,10 +162,12 @@ test('restore falls back to the saved origin for legacy, unavailable or malforme
   assert.equal(restore(state, { ...available, decryptString: () => '/docs' }).workspaces[1].tabs[0].url, origin);
 });
 
-async function startWithState(raw, { confirm, clearData, rename, locked = false, alreadyOwnsLock = false } = {}) {
+async function startWithState(raw, {
+  confirm, clearData, beforeCommit, beforeWindowCommit, unclean = false, windowState, locked = false, alreadyOwnsLock = false,
+} = {}) {
   const app = new EventEmitter();
   let quit = false;
-  let error;
+  const errors = [];
   let win;
   let focusedContents;
   let command;
@@ -174,7 +176,7 @@ async function startWithState(raw, { confirm, clearData, rename, locked = false,
   const tabViews = [];
   let menu;
   let savedRaw = raw;
-  let temporaryRaw;
+  const lifecycle = [];
   const partitions = new Map();
   const cleanup = [];
   let lockRequests = 0;
@@ -227,6 +229,11 @@ async function startWithState(raw, { confirm, clearData, rename, locked = false,
       this.webContents.emit('did-finish-load');
     }
     getContentSize() { return [1280, 820]; }
+    setBounds(bounds) { this.bounds = bounds; }
+    getNormalBounds() { return { x: 20, y: 30, width: 880, height: 600 }; }
+    isMinimized() { return false; }
+    isMaximized() { return !!this.maximized; }
+    maximize() { this.maximized = true; }
     isDestroyed() { return false; }
     isFocused() { return this.focused; }
     isFullScreen() { return Boolean(this.fullScreen); }
@@ -254,13 +261,14 @@ async function startWithState(raw, { confirm, clearData, rename, locked = false,
   const electron = {
     app,
     BrowserWindow: Window,
+    screen: { getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1366, height: 768 } }) },
     WebContentsView: TabView,
     Menu: {
       setApplicationMenu() {},
       buildFromTemplate: items => ({ popup: () => { menu = items; } }),
     },
     dialog: {
-      showErrorBox: (...message) => { error = message.join(' '); },
+      showErrorBox: (...message) => errors.push(message.join(' ')),
       showMessageBox: confirm,
     },
     ipcMain: { handle: (_channel, handler) => { command = handler; } },
@@ -281,24 +289,33 @@ async function startWithState(raw, { confirm, clearData, rename, locked = false,
       },
     },
   };
-  const mockedFS = {
-    readFileSync: () => savedRaw,
-    writeFileSync: (file, value) => {
-      writes.push(file);
-      temporaryRaw = value;
-    },
-    renameSync: (from, to) => {
-      writes.push(from, to);
-      rename?.(JSON.parse(temporaryRaw));
-      savedRaw = temporaryRaw;
+  const storage = {
+    openStore(_dir, freshState, protector) {
+      const state = raw === undefined ? freshState() : restore(JSON.parse(raw), protector);
+      if (!state) throw new Error('Corrupt synthetic metadata');
+      savedRaw = JSON.stringify(snapshot(state, protector));
+      return {
+        state, unclean, windowState,
+        save(next) {
+          const pending = snapshot(next, protector);
+          writes.push(pending);
+          beforeCommit?.(pending);
+          savedRaw = JSON.stringify(pending);
+        },
+        saveWindow(bounds) {
+          beforeWindowCommit?.(bounds);
+          lifecycle.push(bounds);
+        },
+        close(clean) { lifecycle.push(clean); },
+      };
     },
   };
   const file = require.resolve('../src/main.cjs');
   const load = compileFunction(fs.readFileSync(file, 'utf8'), ['require', '__dirname'], { filename: file });
   const fromMain = require('node:module').createRequire(file);
-  load(name => ({ electron, 'node:fs': mockedFS })[name] ?? fromMain(name), require('node:path').dirname(file));
+  load(name => ({ electron, './storage.cjs': storage })[name] ?? fromMain(name), require('node:path').dirname(file));
   await new Promise(resolve => setImmediate(resolve));
-  return { win, quit, error, visible, tabViews, writes, command, partitions, cleanup, lockRequests,
+  return { app, lifecycle, win, quit, error: errors.at(-1), errors, visible, tabViews, writes, command, partitions, cleanup, lockRequests,
     getMenu: () => menu, getSavedRaw: () => savedRaw };
 }
 
@@ -350,9 +367,9 @@ test('provider commands save fresh tabs before loading and defer manager launche
   const initial = exampleState();
   const [personal, work] = initial.workspaces;
   work.tabs[0].pinned = true;
-  let failRename = false;
+  let failCommit = false;
   const { win, command, visible, tabViews, getSavedRaw } = await startWithState(JSON.stringify(initial), {
-    rename() { if (failRename) throw new Error('synthetic rename failure'); },
+    beforeCommit() { if (failCommit) throw new Error('synthetic commit failure'); },
   });
   const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
   const [oldView] = visible;
@@ -360,7 +377,7 @@ test('provider commands save fresh tabs before loading and defer manager launche
   assert.equal(run('updateWorkspace', { id: work.id, name: work.name, color: work.color, label: 'Manual identity' }), true);
   const before = structuredClone(run('get'));
   const savedBefore = getSavedRaw();
-  failRename = true;
+  failCommit = true;
   assert.equal(launch('google'), false);
   assert.deepEqual(run('get'), before);
   assert.equal(getSavedRaw(), savedBefore);
@@ -368,7 +385,7 @@ test('provider commands save fresh tabs before loading and defer manager launche
   assert.deepEqual(tabViews, [oldView]);
   assert.deepEqual(oldView.webContents.requests, ['about:blank']);
 
-  failRename = false;
+  failCommit = false;
   assert.equal(launch('google', personal.id), false);
   assert.equal(launch('google'), true);
   const [google] = visible;
@@ -389,11 +406,11 @@ test('provider commands save fresh tabs before loading and defer manager launche
   assert.equal(google.webContents.focusCount, 1);
 
   assert.equal(run('manage', true), true);
-  failRename = true;
+  failCommit = true;
   assert.equal(launch('chatgpt'), false);
   assert.equal(JSON.parse(getSavedRaw()).workspaces[1].active, savedWork.active);
   assert.deepEqual(tabViews, [oldView, google]);
-  failRename = false;
+  failCommit = false;
   assert.equal(launch('chatgpt'), true);
   assert.equal(visible.size, 0);
   assert.deepEqual(tabViews, [oldView, google]);
@@ -829,10 +846,10 @@ test('failed workspace changes leave live and saved state intact through an unre
       const fixture = structuredClone(initial);
       fixture.workspaces[1].label = 'Original label';
       fixture.workspaces[0].archived = name === 'restoreWorkspace';
-      let failRename = false;
+      let failCommit = false;
       const { win, command, visible, getSavedRaw, partitions } = await startWithState(JSON.stringify(fixture), {
-        rename() {
-          if (failRename) throw new Error('synthetic rename failure');
+        beforeCommit() {
+          if (failCommit) throw new Error('synthetic commit failure');
         },
       });
       const run = (action, value) =>
@@ -841,7 +858,7 @@ test('failed workspace changes leave live and saved state intact through an unre
       const raw = getSavedRaw();
       const [source] = visible;
 
-      failRename = true;
+      failCommit = true;
       assert.equal(run(name, arg), false);
       assert.equal(getSavedRaw(), raw);
       assert.deepEqual(run('get'), before);
@@ -849,7 +866,7 @@ test('failed workspace changes leave live and saved state intact through an unre
       assert.equal(source.webContents.isDestroyed(), false);
       assert.deepEqual([...partitions.keys()], ['persist:workspace-' + work.id]);
 
-      failRename = false;
+      failCommit = false;
       assert.equal(run('searchEngine', 'bing'), true);
       const expected = { ...before, searchEngine: 'bing' };
       assert.deepEqual(JSON.parse(getSavedRaw()), snapshot(expected));
@@ -865,7 +882,7 @@ test('deletion distinguishes a failed pending write from cancel and retries a fa
   let failAt;
   const { win, command, visible, cleanup, getSavedRaw } = await startWithState(JSON.stringify(initial), {
     confirm: async () => ({ response }),
-    rename(next) {
+    beforeCommit(next) {
       const target = next.workspaces.find(candidate => candidate.id === work.id);
       const phase = !target ? 'final' : target.deleting ? 'pending' : 'ordinary';
       if (phase === failAt) throw new Error('synthetic private path');
@@ -999,6 +1016,225 @@ test('tab commands keep pinned tabs together and operate only in the active work
   assert.equal(run('move', { id: duplicate, toIndex: 2 }), true);
   assert.deepEqual(work().tabs.map(tab => tab.id), [other, original, duplicate]);
   assert.equal(work().active, duplicate);
+});
+
+test('a failed metadata commit leaves the current tab, order, live views and preference intact', async () => {
+  const initial = exampleState();
+  const work = initial.workspaces[1];
+  work.tabs.push(newTab());
+  let fail = false;
+  const { win, command, visible, tabViews, getSavedRaw } = await startWithState(JSON.stringify(initial), {
+    beforeCommit() { if (fail) throw new Error('simulated transaction failure'); },
+  });
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  const before = structuredClone(run('get'));
+  const raw = getSavedRaw();
+  const [attached] = visible;
+  fail = true;
+  for (const [name, arg] of [
+    ['tab'], ['select', work.tabs[1].id], ['duplicate', work.active], ['pin', work.active],
+    ['move', { id: work.active, toIndex: 1 }], ['close', work.active], ['searchEngine', 'bing'],
+  ]) {
+    assert.equal(run(name, arg), false, name);
+    assert.deepEqual(run('get'), before);
+    assert.deepEqual([...visible], [attached]);
+    assert.deepEqual(tabViews, [attached]);
+    assert.equal(attached.webContents.isDestroyed(), false);
+    assert.equal(getSavedRaw(), raw);
+  }
+  fail = false;
+  assert.equal(run('searchEngine', 'bing'), true);
+  assert.deepEqual(JSON.parse(getSavedRaw()), snapshot({ ...initial, searchEngine: 'bing' }));
+});
+
+test('an unwritable profile keeps shortcut focus and leaves the exit marker dirty', async () => {
+  const { app, lifecycle, win, visible } = await startWithState(JSON.stringify(exampleState()), {
+    beforeCommit() { throw Error('read-only fixture'); },
+  });
+  const [{ webContents: page }] = visible;
+  page.focus();
+  page.emit('before-input-event', { preventDefault() {} }, { type: 'keyDown', key: 't', control: true });
+  assert.equal(page.isFocused(), true);
+  page.emit('did-navigate', {}, 'https://example.test/');
+  app.emit('will-quit');
+  assert.deepEqual(lifecycle, [false]);
+});
+
+for (const { persistent, saveTab } of [
+  { persistent: false, saveTab: false },
+  { persistent: false, saveTab: true },
+  { persistent: true, saveTab: true },
+]) {
+  test(`shutdown retries window-only writes after ${persistent ? 'persistent' : 'transient'} failure (tab save: ${saveTab})`, async () => {
+    const attempts = [];
+    const { app, lifecycle, win, command, writes, errors, getSavedRaw } = await startWithState(JSON.stringify(exampleState()), {
+      beforeWindowCommit(bounds) {
+        attempts.push(bounds);
+        if (persistent || attempts.length === 1) throw Error('window write fixture');
+      },
+    });
+    const bounds = { ...win.getNormalBounds(), maximized: false };
+    win.emit('close');
+    win.emit('closed');
+    if (saveTab) {
+      assert.equal(command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, 'tab'), true);
+      assert.equal(JSON.parse(getSavedRaw()).workspaces[1].tabs.length, 2);
+    }
+    app.emit('will-quit');
+    assert.deepEqual(attempts, [bounds, bounds]);
+    assert.deepEqual(lifecycle, persistent ? [false] : [bounds, true]);
+    assert.equal(writes.length, Number(saveTab));
+    assert.equal(errors.length, 1);
+  });
+}
+
+for (const revert of [false, true]) {
+  test(`shutdown ${revert ? 'discards' : 'replaces'} pending window bounds after a newer placement`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const windowState = { x: 40, y: 50, width: 880, height: 600, maximized: false };
+    const attempts = [];
+    let fail = true;
+    const { app, lifecycle, win, writes, errors } = await startWithState(undefined, {
+      windowState,
+      beforeWindowCommit(bounds) {
+        attempts.push(bounds);
+        if (fail) throw Error('window write fixture');
+      },
+    });
+    const first = { ...win.getNormalBounds(), maximized: false };
+    win.emit('move');
+    t.mock.timers.tick(200);
+    const current = { ...windowState, x: windowState.x + (revert ? 2 : 40) };
+    win.getNormalBounds = () => current;
+    win.emit('move');
+    t.mock.timers.tick(200);
+    fail = false;
+    win.emit('closed');
+    app.emit('will-quit');
+    assert.deepEqual(attempts, revert ? [first] : [first, current, current]);
+    assert.deepEqual(lifecycle, revert ? [true] : [current, true]);
+    assert.equal(writes.length, 0);
+    assert.equal(errors.length, 1);
+  });
+}
+
+test('a crashed page stays paused until retry and keeps its own partition', async () => {
+  const initial = exampleState();
+  initial.workspaces[1].tabs[0].url = 'https://example.test/';
+  const { win, command, visible, getSavedRaw } = await startWithState(JSON.stringify(initial));
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  const [view] = visible;
+  const page = view.webContents;
+  page.emit('did-navigate', {}, 'https://example.test/invite/private?code=synthetic');
+  page.emit('render-process-gone', {}, { reason: 'crashed' });
+  page.emit('did-stop-loading');
+  const tab = run('get').workspaces[1].tabs[0];
+  assert.equal(tab.error, 'crashed');
+  assert.equal(tab.loading, false);
+  assert.equal(page.requests.length, 1);
+  assert.doesNotMatch(getSavedRaw(), /private|synthetic|crashed/);
+  assert.equal(run('reload'), true);
+  const [retry] = visible;
+  assert.equal(retry.webContents.session, page.session);
+  assert.equal(retry.webContents.requests.at(-1), 'https://example.test/');
+  retry.webContents.emit('did-navigate', {}, 'https://example.test/');
+  assert.equal(tab.error, null);
+  assert.equal(retry.getVisible(), true);
+});
+
+test('unclean startup pauses the selected site and restores reachable window bounds', async () => {
+  const initial = exampleState();
+  const work = initial.workspaces[1];
+  work.tabs[0].url = 'https://example.test/';
+  work.tabs.push({ ...newTab(), url: 'https://background.test/' });
+  const { app, lifecycle, win, command, visible, tabViews } = await startWithState(JSON.stringify(initial), {
+    unclean: true, windowState: { x: -3300, y: 3000, width: 900, height: 620, maximized: true },
+  });
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  assert.deepEqual([win.options.x, win.options.y, win.options.width, win.options.height], [0, 148, 900, 620]);
+  assert.equal(win.isMaximized(), true);
+  assert.equal(tabViews.length, 1);
+  const [view] = visible;
+  assert.deepEqual(view.webContents.requests, []);
+  assert.equal(run('get').workspaces[1].tabs[0].error, 'interrupted');
+  assert.equal(run('reload'), true);
+  assert.deepEqual(view.webContents.requests, ['https://example.test/']);
+  win.emit('close');
+  app.emit('will-quit');
+  assert.deepEqual(lifecycle, [{ x: 20, y: 30, width: 880, height: 600, maximized: true }, true]);
+});
+
+test('a failed load cannot replace the last successful address in an unrelated commit', async () => {
+  const { win, command, visible, getSavedRaw } = await startWithState(JSON.stringify(exampleState()));
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  const [{ webContents: page }] = visible;
+  page.emit('did-navigate', {}, 'https://good.test/');
+  const url = 'https://failed.test/callback?code=synthetic';
+  run('navigate', url);
+  page.emit('did-fail-load', {}, -102, 'fixture', url, true);
+  const tab = run('get').workspaces[1].tabs[0];
+  assert.equal(run('pin', tab.id), true);
+  assert.equal(run('searchEngine', 'bing'), true);
+  assert.equal(tab.url, url);
+  assert.equal(JSON.parse(getSavedRaw()).workspaces[1].tabs[0].url, 'https://good.test/');
+  assert.doesNotMatch(getSavedRaw(), /failed|synthetic/);
+  run('reload');
+  page.emit('did-navigate', {}, url);
+  assert.equal(JSON.parse(getSavedRaw()).workspaces[1].tabs[0].url, 'https://failed.test/');
+});
+
+for (const action of ['duplicate', 'moveToWorkspace']) {
+  test(`a failed source address stays out of restore metadata after ${action} until success`, async () => {
+    const initial = exampleState();
+    const [personal, work] = initial.workspaces;
+    const { win, command, visible, getSavedRaw } = await startWithState(JSON.stringify(initial));
+    const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+    const [source] = visible;
+    const good = 'https://good.test/';
+    const failed = 'https://failed.test/';
+    source.webContents.emit('did-navigate', {}, good);
+    assert.equal(run('navigate', failed), true);
+    source.webContents.emit('did-fail-load', {}, -102, 'fixture', failed, true);
+
+    const moving = action === 'moveToWorkspace';
+    const restoreURL = moving ? 'about:blank' : good;
+    assert.equal(run(action, moving ? { id: work.active, workspaceId: personal.id } : work.active), true);
+    const [destination] = visible;
+    const destinationId = JSON.parse(getSavedRaw()).active;
+    const saved = () => JSON.parse(getSavedRaw()).workspaces.find(workspace => workspace.id === destinationId);
+    const copiedURL = () => saved().tabs.find(tab => tab.id === saved().active).url;
+    const page = destination.webContents;
+    assert.notEqual(destination, source);
+    assert.equal(source.webContents.isDestroyed(), moving);
+    assert.equal(page.requests.at(-1), failed);
+    assert.equal(copiedURL(), restoreURL);
+    const restarted = await startWithState(getSavedRaw());
+    assert.equal([...restarted.visible][0].webContents.requests.at(-1), restoreURL);
+
+    // The first successful commit can match the destination's initial live address exactly.
+    page.emit('did-navigate', {}, failed);
+    assert.equal(copiedURL(), failed);
+    if (!moving) assert.equal(saved().tabs.find(tab => tab.id === work.active).url, good);
+  });
+}
+
+test('repeated failure in a duplicated tab preserves the inherited successful address', async () => {
+  const { win, command, visible, getSavedRaw } = await startWithState(JSON.stringify(exampleState()));
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  const [{ webContents: source }] = visible;
+  const good = 'https://good.test/';
+  const failed = 'https://failed.test/';
+  source.emit('did-navigate', {}, good);
+  run('navigate', failed);
+  source.emit('did-fail-load', {}, -102, 'fixture', failed, true);
+  const sourceId = run('get').workspaces[1].active;
+  assert.equal(run('duplicate', sourceId), true);
+  const [{ webContents: page }] = visible;
+  page.emit('did-fail-load', {}, -102, 'fixture', failed, true);
+  assert.equal(run('reload'), true);
+  page.emit('did-fail-load', {}, -102, 'fixture', failed, true);
+  assert.equal(run('searchEngine', 'bing'), true);
+  assert.deepEqual(JSON.parse(getSavedRaw()).workspaces[1].tabs.map(tab => tab.url), [good, good]);
 });
 
 test('the attached page stays behind the shell on blank and failure, and reload retries the failed URL', async () => {

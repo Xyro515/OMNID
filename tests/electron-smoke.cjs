@@ -13,6 +13,7 @@ async function run() {
   const tabs = process.argv.includes('--tabs')
   const workspaces = process.argv.includes('--workspaces')
   const onboarding = process.argv.includes('--onboarding')
+  const recovery = process.argv.includes('--recovery')
   let offline = true
   const server = http.createServer((req, res) => {
     if (workspaces && req.url === '/moved' && !req.headers.referer) {
@@ -44,7 +45,8 @@ async function run() {
       server.listen(0, '127.0.0.1', resolve)
     })
     const origin = 'http://127.0.0.1:' + server.address().port
-    const [driver, ...steps] = onboarding ? ['phase03-driver.cjs', 'setup', 'resume']
+    const [driver, ...steps] = recovery ? ['phase04-driver.cjs', 'interrupt', 'recover', 'clean', 'unsupported']
+      : onboarding ? ['phase03-driver.cjs', 'setup', 'resume']
       : workspaces ? ['phase02-driver.cjs', 'archive', 'delete', 'verify']
       : tabs ? ['phase01-driver.cjs', 'tabs', 'restore-tabs'] : ['electron-driver.cjs', 'seed', 'restart']
     for (const step of steps) {
@@ -53,16 +55,26 @@ async function run() {
         path.join(__dirname, driver), '--', origin, step, profile
       ], { windowsHide: true, stdio: 'inherit' })
       const timer = setTimeout(() => child.kill(), 45000)
+      let interrupted = false
+      // Only terminate this disposable instance, after the driver has dirtied an open transaction.
+      const interrupt = step === 'interrupt' && setInterval(() => {
+        if (!fs.existsSync(path.join(profile, 'interrupt.passed'))) return
+        clearInterval(interrupt)
+        interrupted = child.kill('SIGKILL')
+      }, 25)
       try {
         const code = await new Promise((resolve, reject) => {
           child.once('error', reject)
           child.once('close', resolve)
         })
-        assert.equal(code, 0, step + ' process failed')
+        if (step === 'interrupt') {
+          assert.ok(interrupted && code !== 0, 'child did not exit by forced termination')
+        } else assert.equal(code, 0, step + ' process failed')
         assert.ok(fs.existsSync(path.join(profile, step + '.passed')), step + ' exited without completing the checks')
         console.log('Passed Electron ' + step)
       } finally {
         clearTimeout(timer)
+        clearInterval(interrupt)
       }
     }
   } finally {

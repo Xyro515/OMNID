@@ -13,7 +13,7 @@ test('the manual sign-in launcher seeds an isolated profile once and respects th
   const profile = path.join(root, 'Identity Browser Phase 00');
   const metadata = path.join(profile, 'workspaces.json');
   const paths = {};
-  let seeded, pending, locked = false, starts = 0, quits = 0, interrupted = true;
+  let seeded, pending, locked = false, starts = 0, quits = 0, interrupted = true, databaseFile;
   const app = {
     setPath: (name, value) => { paths[name] = value; },
     requestSingleInstanceLock: () => !locked,
@@ -21,7 +21,8 @@ test('the manual sign-in launcher seeds an isolated profile once and respects th
   };
   const disk = {
     mkdirSync: dir => assert.equal(dir, profile),
-    existsSync: target => target === metadata && !!seeded,
+    existsSync: target => (target === metadata && !!seeded)
+      || target === databaseFile,
     writeFileSync: (target, data, options) => {
       assert.notEqual(target, metadata, 'partial writes must not reach the active file');
       assert.equal(path.dirname(target), profile);
@@ -59,9 +60,19 @@ test('the manual sign-in launcher seeds an isolated profile once and respects th
     assert.deepEqual(workspace.tabs.map(t => t.url), ['https://accounts.google.com/', 'https://chatgpt.com/']);
   }
   launch();
+  databaseFile = path.join(profile, 'workspaces.sqlite');
+  seeded = undefined;
+  launch();
+  assert.equal(seeded, undefined);
+  databaseFile += '.cutover';
+  launch();
+  assert.equal(seeded, undefined);
+  databaseFile = path.join(profile, 'workspaces.sqlite.pending');
+  launch();
+  assert.equal(seeded, undefined);
   locked = true;
   launch();
-  assert.equal(starts, 2);
+  assert.equal(starts, 5);
   assert.equal(quits, 1);
 });
 

@@ -125,6 +125,19 @@ function tabItem(tab) {
   return item;
 }
 
+const recoveryMessages = {
+  interrupted: {
+    title: 'OMNID closed unexpectedly',
+    reason: 'Your tabs are back. This page is paused in case it caused the interruption.',
+    action: 'Restore tab',
+  },
+  crashed: {
+    title: 'This tab stopped responding',
+    reason: 'The page closed unexpectedly. Unsaved changes on this page may be lost.',
+    action: 'Reload tab',
+  },
+};
+
 function renderTabs(changed) {
   const focused = list.contains(document.activeElement) && document.activeElement.id;
   const selectedIndex = workspace.tabs.findIndex(t => t.id === current.id);
@@ -144,7 +157,8 @@ function renderTabs(changed) {
     choice.setAttribute('aria-selected', String(selected));
     const title = tab.url === 'about:blank' ? 'New tab' : tab.title || tab.url;
     const mark = tab.pinned ? 'pin' : tab.error ? 'warning' : tab.url === 'about:blank' ? 'brand' : 'globe';
-    const label = (tab.pinned ? 'Pinned · ' : '') + title;
+    const action = recoveryMessages[tab.error]?.action;
+    const label = (tab.pinned ? 'Pinned · ' : '') + title + (action ? ' · ' + action : '');
     if (!choice.firstChild || choice.title !== label || choice.dataset.mark !== mark) {
       choice.title = label;
       choice.setAttribute('aria-label', label);
@@ -246,13 +260,19 @@ function render(state) {
   const blank = tab.url === 'about:blank';
   const mark = tab.error ? 'warning' : blank ? 'search' : tab.url.startsWith('https:') ? 'lock' : 'globe';
   $('site-icon').querySelector('use').setAttribute('href', '#' + mark);
+  const enteringFailure = switched || $('failure').hidden;
   $('home').hidden = !blank || !!tab.error;
   $('failure').hidden = !tab.error;
   if (tab.error) {
+    const recovery = recoveryMessages[tab.error];
+    $('failure-title').textContent = recovery?.title ?? 'Page couldn’t load';
+    $('retry').textContent = recovery?.action ?? 'Try again';
+    $('return').hidden = !!recovery;
     $('return').disabled = !tab.canGoBack;
-    $('reason').textContent = tab.error === 'certificate'
+    $('reason').textContent = recovery?.reason ?? (tab.error === 'certificate'
       ? 'The secure connection failed. Check the website address and certificate.'
-      : 'Check the address and your internet connection, then try again.';
+      : 'Check the address and your internet connection, then try again.');
+    if (recovery && enteringFailure && document.activeElement === document.body) $('retry').focus();
   }
   const engine = $('engine');
   engine.value = state.searchEngine || 'google';
@@ -288,7 +308,9 @@ $('reload').onclick = () => call(current.loading ? 'stop' : 'reload');
 $('tab-actions').onclick = () => openMenu(current.id);
 $('return').onclick = () => call('back');
 $('retry').onclick = () => call('reload');
-$('engine').onchange = event => call('searchEngine', event.target.value);
+$('engine').onchange = async event => {
+  if (!await call('searchEngine', event.target.value)) render(await call('get'));
+};
 $('links').onclick = event => {
   const choice = event.target.closest('button[data-url]');
   if (choice) call('navigate', choice.dataset.url);
