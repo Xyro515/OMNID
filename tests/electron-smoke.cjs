@@ -15,6 +15,7 @@ async function run() {
   const onboarding = process.argv.includes('--onboarding')
   const recovery = process.argv.includes('--recovery')
   const library = process.argv.includes('--library')
+  const appearance = process.argv.includes('--appearance')
   let offline = true
   const server = http.createServer((req, res) => {
     if (workspaces && req.url === '/moved' && !req.headers.referer) {
@@ -56,7 +57,8 @@ async function run() {
       server.listen(0, '127.0.0.1', resolve)
     })
     const origin = 'http://127.0.0.1:' + server.address().port
-    const [driver, ...steps] = library ? ['phase05-driver.cjs', 'collect', 'reopen']
+    const [driver, ...steps] = appearance ? ['phase06-driver.cjs', 'customize', 'restore-appearance']
+      : library ? ['phase05-driver.cjs', 'collect', 'reopen']
       : recovery ? ['phase04-driver.cjs', 'interrupt', 'recover', 'clean', 'unsupported']
       : onboarding ? ['phase03-driver.cjs', 'setup', 'resume']
       : workspaces ? ['phase02-driver.cjs', 'archive', 'delete', 'verify']

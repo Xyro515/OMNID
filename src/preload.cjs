@@ -10,4 +10,6 @@ contextBridge.exposeInMainWorld('browser', {
   },
   onLibrary: listener => { ipcRenderer.on('library-open', (_event, section) => listener(section)); },
   onDownloads: listener => { ipcRenderer.on('downloads-changed', () => listener()); },
+  onSettings: listener => { ipcRenderer.on('settings-open', () => listener()); },
+  engineVersion: process.versions.chrome,
 });

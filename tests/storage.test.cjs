@@ -7,6 +7,12 @@ const { randomUUID } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { test } = require('node:test');
 const { newTab, newWorkspace, snapshot } = require('../src/core.cjs');
+const { createLibrary, librarySchema } = require('../src/library-store.cjs');
+
+const defaultAppearance = {
+  theme: 'graphite', accent: 'rose', wallpaper: 'twilight', clock: '24h',
+  quickLinks: true, reduceMotion: false, density: 'comfortable',
+};
 
 function profile(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-storage-test-'));
@@ -130,6 +136,45 @@ test('a fresh profile can reopen its first committed state after an unclean exit
   } finally {
     clean.close(true);
   }
+});
+
+test('appearance saves independently from workspace snapshots and survives restart after a failed save', t => {
+  const directory = profile(t);
+  const store = openStore(directory, freshState);
+  const accepted = {
+    theme: 'plum', accent: 'lime', wallpaper: 'aurora', clock: 'hidden',
+    quickLinks: false, reduceMotion: true, density: 'compact',
+  };
+  try {
+    assert.deepEqual(store.appearance, defaultAppearance);
+    assert.throws(() => store.saveAppearance({ ...accepted, wallpaper: 'file:///synthetic' }), /Invalid appearance/);
+    store.saveAppearance(accepted);
+    const exec = DatabaseSync.prototype.exec;
+    const failCommit = t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+      if (sql === 'COMMIT') throw new Error('Simulated appearance commit failure');
+      return exec.call(this, sql);
+    });
+    try {
+      assert.throws(() => store.saveAppearance(defaultAppearance), /Simulated appearance commit failure/);
+    } finally {
+      failCommit.mock.restore();
+    }
+    assert.deepEqual(store.appearance, accepted);
+    store.save({ ...store.state, searchEngine: 'bing', appearance: defaultAppearance });
+    assert.deepEqual(store.appearance, accepted);
+  } finally {
+    store.close(true);
+  }
+  const reopened = openStore(directory, assert.fail);
+  try {
+    assert.deepEqual(reopened.appearance, accepted);
+    assert.equal(reopened.state.searchEngine, 'bing');
+    assert.equal(reopened.unclean, false);
+  } finally {
+    reopened.close(true);
+  }
+  inspect(directory, db => db.exec('DELETE FROM themes'));
+  assert.throws(() => openStore(directory, assert.fail), /Missing appearance/);
 });
 
 test('migration retains workspace identity, order and lifecycle while stripping live browsing data', t => {
@@ -500,6 +545,7 @@ test('upgrades installed and staged version one profiles without changing worksp
       const upgraded = openStore(directory, assert.fail);
       try {
         assert.deepEqual(upgraded.state, original);
+        assert.deepEqual(upgraded.appearance, defaultAppearance);
         assert.deepEqual(upgraded.windowState, { x: -16, y: 32, width: 900, height: 700, maximized: true });
         assert.equal(upgraded.unclean, true);
         assert.deepEqual(upgraded.library.list(original.active, 'history', 0, 10), []);
@@ -509,10 +555,73 @@ test('upgrades installed and staged version one profiles without changing worksp
         upgraded.close(true);
       }
       inspect(directory, db => {
-        assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+        assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
         assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
       });
       assert.deepEqual(fs.readdirSync(directory).sort(), ['workspaces.json', 'workspaces.sqlite', 'workspaces.sqlite.cutover']);
+    });
+  }
+});
+
+test('version two migration preserves populated workspace library and restore data', async t => {
+  for (const staged of [false, true]) {
+    await t.test(staged ? 'staged with a reservation' : 'installed', st => {
+      const directory = profile(st);
+      const original = makeVersionOne(directory, { staged });
+      const location = staged ? path.join(directory, '.workspaces-sqlite-Abcd12') : directory;
+      const owner = original.active;
+      const url = 'https://example.test/';
+      const records = inspect(location, db => {
+        db.exec(`BEGIN; ${librarySchema.join(';')}; PRAGMA user_version = 2; COMMIT;`);
+        const library = createLibrary(db);
+        return {
+          history: library.visit(owner, url),
+          bookmarks: library.bookmark(owner, url, 'Reading'),
+          downloads: library.download(owner, { id: randomUUID(), path: '', status: 'completed', time: 321 }),
+          permissions: library.setPermission(owner, 'https://example.test', 'camera', 'allow'),
+        };
+      });
+      assert.ok(Object.values(records).every(Boolean));
+      if (staged) {
+        fs.renameSync(path.join(directory, 'workspaces.sqlite.cutover'), path.join(directory, 'workspaces.sqlite.pending'));
+      } else {
+        const filename = path.join(directory, 'workspaces.sqlite');
+        inspect(directory, db => db.prepare('UPDATE history SET workspace_id = ?').run(owner.toLowerCase()));
+        const invalid = fs.readFileSync(filename);
+        assert.throws(() => openStore(directory, assert.fail), /Invalid library workspace reference/);
+        assert.deepEqual(fs.readFileSync(filename), invalid);
+        inspect(directory, db => db.prepare('UPDATE history SET workspace_id = ?').run(owner));
+
+        const before = fs.readFileSync(filename);
+        const exec = DatabaseSync.prototype.exec;
+        const failCommit = st.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+          if (sql === 'COMMIT') throw new Error('Simulated version two upgrade failure');
+          return exec.call(this, sql);
+        });
+        try {
+          assert.throws(() => openStore(directory, assert.fail), /Simulated version two upgrade failure/);
+        } finally {
+          failCommit.mock.restore();
+        }
+        assert.deepEqual(fs.readFileSync(filename), before);
+      }
+      const upgraded = openStore(directory, assert.fail);
+      try {
+        assert.deepEqual(upgraded.appearance, defaultAppearance);
+        assert.deepEqual(upgraded.state, original);
+        assert.deepEqual(upgraded.windowState, { x: -16, y: 32, width: 900, height: 700, maximized: true });
+        assert.equal(upgraded.unclean, true);
+        for (const [section, record] of Object.entries(records)) {
+          assert.deepEqual(upgraded.library.list(owner, section, 0, 10), [record]);
+        }
+      } finally {
+        upgraded.close(true);
+      }
+      inspect(directory, db => {
+        assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+        assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+      });
+      assert.deepEqual(fs.readdirSync(directory).sort(), ['workspaces.sqlite', 'workspaces.sqlite.cutover']);
     });
   }
 });

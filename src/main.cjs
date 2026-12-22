@@ -16,6 +16,12 @@ const securePreferences = {
   webSecurity: true,
 };
 
+const titleBarColors = { graphite: '#101014', midnight: '#0b1321', plum: '#191120' };
+
+function titleBarOverlay(theme) {
+  return { height: 46, color: titleBarColors[theme], symbolColor: '#ececf5' };
+}
+
 let win;
 let state;
 let store;
@@ -146,6 +152,11 @@ function bindShortcuts(contents) {
       action = () => {
         win.webContents.focus();
         win.webContents.send('library-open', { h: 'history', j: 'downloads', d: 'save', o: 'bookmarks' }[key]);
+      };
+    } else if (ctrl && !input.shift && key === ',') {
+      action = () => {
+        win.webContents.focus();
+        win.webContents.send('settings-open');
       };
     } else if (ctrl && !input.shift && key === 'l') {
       action = focusAddress;
@@ -773,6 +784,22 @@ function perform(name, arg) {
       state.searchEngine = arg;
       publish();
       return true;
+    case 'setAppearance':
+      try {
+        store.saveAppearance(arg);
+      } catch {
+        return false;
+      }
+      state.appearance = store.appearance;
+      if (process.platform === 'win32' && typeof win.setTitleBarOverlay === 'function') {
+        try {
+          win.setTitleBarOverlay(titleBarOverlay(state.appearance.theme));
+        } catch {
+          console.error('OMNID could not update the title bar appearance.');
+        }
+      }
+      publish();
+      return true;
     case 'navigate': {
       const url = address(arg, state.searchEngine);
       if (!url) return false;
@@ -857,7 +884,7 @@ function trackWindow() {
 async function start() {
   await app.whenReady();
   store = openStore(app.getPath('userData'), freshState, pathStorage);
-  state = store.state;
+  state = { ...store.state, appearance: store.appearance };
   services = createServices({
     library: store.library,
     currentPage: workspace => {
@@ -910,7 +937,7 @@ async function start() {
     ...(windows && {
       icon: path.join(__dirname, 'brand', 'omnid-mark.png'),
       titleBarStyle: 'hidden',
-      titleBarOverlay: { height: 46, color: '#101014', symbolColor: '#ececf5' },
+      titleBarOverlay: titleBarOverlay(state.appearance.theme),
       autoHideMenuBar: true,
     }),
     webPreferences: { ...securePreferences, preload: path.join(__dirname, 'preload.cjs') },

@@ -222,6 +222,7 @@ function showAddress() {
 }
 
 function render(state) {
+  renderAppearance(state.appearance);
   const next = state.workspaces.find(w => w.id === state.active);
   const tab = next.tabs.find(t => t.id === next.active);
   const switched = current?.id !== tab.id;
@@ -301,7 +302,9 @@ async function navigate(input) {
 }
 
 createWorkspaceManager(call);
-createLibraryDialog(call);
+const openLibrary = createLibraryDialog(call);
+const renderAppearance = createSettings(call, openLibrary);
+$('about-version').textContent = 'Desktop edition · Chromium ' + window.browser.engineVersion;
 window.browser.subscribe(render);
 window.browser.onFocusAddress(focusAddress);
 call('get').then(render);
@@ -350,10 +353,17 @@ workspaceForm.onsubmit = async event => {
 $('cancel-workspace').onclick = cancelWorkspace;
 workspaceForm.onkeydown = event => { if (event.key === 'Escape') cancelWorkspace(); };
 
+let timeTimer;
 function updateTime() {
+  clearTimeout(timeTimer);
   const now = new Date();
-  $('clock').textContent = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const twelve = document.documentElement.dataset.clock === '12h';
+  const clock = $('clock');
+  clock.textContent = now.toLocaleTimeString(twelve ? 'en-US' : 'en-GB', {
+    hour: twelve ? 'numeric' : '2-digit', minute: '2-digit',
+  });
+  $('preview-time').textContent = clock.hidden ? '' : clock.textContent;
   $('date').textContent = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
-  setTimeout(updateTime, 60000 - (Date.now() % 60000));
+  timeTimer = setTimeout(updateTime, 60000 - (Date.now() % 60000));
 }
 updateTime();

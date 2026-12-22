@@ -257,4 +257,5 @@ function createLibraryDialog(call) {
     run('setPermission', { tabId: page.tabId, origin: page.origin, permission: $('permission-type').value,
       decision: event.submitter.value }, 'Permission saved.');
   };
+  return open;
 }

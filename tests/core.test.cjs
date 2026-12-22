@@ -3,6 +3,7 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const { test } = require('node:test');
 const { compileFunction } = require('node:vm');
+const { defaultAppearance } = require('../src/appearance.cjs');
 const { address, canRun, newTab, newWorkspace, pageURL, restore, snapshot } = require('../src/core.cjs');
 
 test('empty and unsupported addresses cause no navigation or search', () => {
@@ -164,6 +165,7 @@ test('restore falls back to the saved origin for legacy, unavailable or malforme
 
 async function startWithState(raw, {
   confirm, clearData, beforeCommit, beforeWindowCommit, unclean = false, windowState, locked = false, alreadyOwnsLock = false,
+  appearance = defaultAppearance, beforeAppearanceCommit,
 } = {}) {
   const app = new EventEmitter();
   let quit = false;
@@ -185,7 +187,7 @@ async function startWithState(raw, {
     requests = [];
     navigationHistory = { canGoBack: () => false, canGoForward: () => false };
     setWindowOpenHandler(handler) { this.open = handler; }
-    send(channel) { this.emit(channel); }
+    send(channel, ...args) { this.emit(channel, ...args); }
     focus() {
       focusedContents = this;
       this.focusCount = (this.focusCount ?? 0) + 1;
@@ -230,6 +232,7 @@ async function startWithState(raw, {
     }
     getContentSize() { return [1280, 820]; }
     setBounds(bounds) { this.bounds = bounds; }
+    setTitleBarOverlay(overlay) { this.overlay = overlay; }
     getNormalBounds() { return { x: 20, y: 30, width: 880, height: 600 }; }
     isMinimized() { return false; }
     isMaximized() { return !!this.maximized; }
@@ -296,6 +299,11 @@ async function startWithState(raw, {
       savedRaw = JSON.stringify(snapshot(state, protector));
       return {
         state, unclean, windowState,
+        get appearance() { return appearance; },
+        saveAppearance(next) {
+          beforeAppearanceCommit?.(next);
+          appearance = structuredClone(next);
+        },
         library: { visit() {} },
         save(next) {
           const pending = snapshot(next, protector);
@@ -362,6 +370,66 @@ test('fixed provider commands reject invalid payloads and accept only the curren
   }
   work.id = state.active = 'malformed';
   assert.equal(canRun(state, 'openProvider', { ...valid, workspaceId: work.id }), false);
+});
+
+test('trusted appearance command requires a complete settings object and publishes only after saving', async () => {
+  const initial = {
+    theme: 'midnight', accent: 'blue', wallpaper: 'orbit', clock: 'hidden',
+    quickLinks: false, reduceMotion: true, density: 'compact',
+  };
+  const next = {
+    theme: 'plum', accent: 'teal', wallpaper: 'solid', clock: '12h',
+    quickLinks: true, reduceMotion: false, density: 'comfortable',
+  };
+  const attempts = [];
+  let failCommit = true;
+  const { win, command, writes } = await startWithState(undefined, {
+    appearance: initial,
+    beforeAppearanceCommit(value) {
+      attempts.push(value);
+      if (failCommit) throw new Error('synthetic appearance save failure');
+    },
+  });
+  const shell = win.webContents;
+  const event = { sender: shell, senderFrame: shell.mainFrame };
+  const run = (name, arg) => command(event, name, arg);
+  const emitted = [];
+  shell.on('state', value => emitted.push(structuredClone(value)));
+  assert.deepEqual(run('get').appearance, initial);
+  if (process.platform === 'win32') {
+    assert.deepEqual(win.options.titleBarOverlay, { height: 46, color: '#0b1321', symbolColor: '#ececf5' });
+  }
+  assert.throws(() => command({ ...event, senderFrame: { ...shell.mainFrame } }, 'setAppearance', next), /Unauthorized/);
+  for (const invalid of [
+    undefined, null, [], 'plum', { theme: 'plum' }, Object.create(next),
+    { ...next, wallpaper: 'https://example.test/' }, { ...next, wallpaper: 'C:\\wallpaper.png' },
+    { ...next, theme: 'constructor' }, { ...next, accent: '#abcdef' }, { ...next, clock: 12 },
+    { ...next, quickLinks: 1 }, { ...next, reduceMotion: 'false' }, { ...next, density: 'dense' },
+    { ...next, style: '' }, { ...next, [Symbol('extra')]: true },
+  ]) {
+    assert.equal(run('setAppearance', invalid), false);
+  }
+  for (const key of Object.keys(next)) {
+    const partial = { ...next };
+    delete partial[key];
+    assert.equal(run('setAppearance', partial), false, key);
+  }
+  assert.deepEqual(attempts, []);
+  assert.equal(run('setAppearance', next), false);
+  assert.deepEqual(run('get').appearance, initial);
+  assert.deepEqual(emitted, []);
+  assert.equal(win.overlay, undefined);
+  failCommit = false;
+  assert.equal(run('setAppearance', next), true);
+  assert.deepEqual(attempts, [next, next]);
+  assert.deepEqual(run('get').appearance, next);
+  assert.deepEqual(emitted.map(value => value.appearance), [next]);
+  assert.deepEqual(writes, []);
+  if (process.platform === 'win32') {
+    assert.deepEqual(win.overlay, { height: 46, color: '#191120', symbolColor: '#ececf5' });
+  }
+  assert.equal(run('searchEngine', 'bing'), true);
+  assert.deepEqual(run('get').appearance, next);
 });
 
 test('provider commands save fresh tabs before loading and defer manager launches until attachment', async () => {
@@ -1374,16 +1442,30 @@ test('desktop shortcuts focus new tabs, cycle the active workspace and zoom only
   const shell = win.webContents;
   const [first] = visible;
   let focusRequests = 0;
+  const settingsRequests = [];
   shell.on('focus-address', () => { focusRequests++; });
+  shell.on('settings-open', (...args) => settingsRequests.push(args));
   function press(contents, key, modifiers = {}) {
     let prevented = false;
     contents.emit('before-input-event', { preventDefault: () => { prevented = true; } },
       { type: 'keyDown', key, ...modifiers });
     return prevented;
   }
+  assert.equal(press(shell, ',', { control: true }), true);
+  assert.equal(press(first.webContents, ',', { control: true }), true);
+  assert.equal(press(shell, ','), false);
+  for (const modifiers of [{ alt: true }, { shift: true }, { meta: true }, { isComposing: true }]) {
+    assert.equal(press(shell, ',', { control: true, ...modifiers }), false);
+  }
+  assert.equal(press(shell, ',', { control: true, isAutoRepeat: true }), true);
+  assert.equal(run('manage', true), true);
+  assert.equal(press(shell, ',', { control: true }), false);
+  assert.equal(run('manage', false), true);
   assert.equal(press(first.webContents, 't', { control: true }), true);
   assert.equal(focusRequests, 1);
   assert.equal(press(first.webContents, 'w', { control: true }), false);
+  assert.equal(press(first.webContents, ',', { control: true }), false);
+  assert.deepEqual(settingsRequests, [[], []]);
   assert.equal(run('get').workspaces[1].tabs.length, 2);
   assert.equal(press(shell, 'Tab', { control: true }), true);
   assert.equal(run('get').workspaces[1].active, initial.workspaces[1].active);

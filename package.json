@@ -14,7 +14,8 @@
     "test:workspaces": "node tests/electron-smoke.cjs --workspaces",
     "test:onboarding": "node tests/electron-smoke.cjs --onboarding",
     "test:recovery": "node tests/electron-smoke.cjs --recovery",
-    "test:library": "node tests/electron-smoke.cjs --library"
+    "test:library": "node tests/electron-smoke.cjs --library",
+    "test:appearance": "node tests/electron-smoke.cjs --appearance"
   },
   "devDependencies": {
     "electron": "45.8.2"

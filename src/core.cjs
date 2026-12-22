@@ -1,4 +1,5 @@
 const { randomUUID } = require('node:crypto');
+const { parseAppearance } = require('./appearance.cjs');
 
 const blankURL = 'about:blank';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -197,6 +198,7 @@ function canRun(state, command, arg) {
   if (command === 'manage') return typeof arg === 'boolean';
   if (command === 'create') return workspaceName(arg);
   if (command === 'searchEngine') return searchEngines.has(arg);
+  if (command === 'setAppearance') return parseAppearance(arg) !== null;
   if (command === 'workspace') return state.workspaces.some(workspace => workspace.id === arg && usableWorkspace(workspace));
   if (command === 'archiveWorkspace' || command === 'restoreWorkspace' || command === 'deleteWorkspace') {
     const target = state.workspaces.find(workspace => workspace.id === arg);

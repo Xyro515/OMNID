@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { isDeepStrictEqual } = require('node:util');
+const { defaultAppearance, parseAppearance } = require('./appearance.cjs');
 const { pageURL, restore, snapshot } = require('./core.cjs');
 const { createLibrary, librarySchema, purgeRemovedWorkspaces, validCiphertext, validateLibraryOwners } =
   require('./library-store.cjs');
@@ -11,7 +12,7 @@ const markerName = 'workspaces.sqlite.cutover';
 const reservationName = 'workspaces.sqlite.pending';
 const stagePrefix = '.workspaces-sqlite-';
 const applicationID = 0x49425753;
-const schemaVersion = 2;
+const schemaVersion = 3;
 const workspaceSchema = [
   `CREATE TABLE workspaces (
     id TEXT PRIMARY KEY COLLATE NOCASE,
@@ -49,7 +50,41 @@ const workspaceSchema = [
     window_maximized INTEGER
   ) STRICT`,
 ];
-const schema = [...workspaceSchema, ...librarySchema];
+const themesSchema = `CREATE TABLE themes (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  theme TEXT NOT NULL CHECK (theme IN ('graphite', 'midnight', 'plum')),
+  accent TEXT NOT NULL CHECK (accent IN ('rose', 'violet', 'blue', 'teal', 'amber', 'lime')),
+  wallpaper TEXT NOT NULL CHECK (wallpaper IN ('twilight', 'aurora', 'orbit', 'solid')),
+  clock TEXT NOT NULL CHECK (clock IN ('24h', '12h', 'hidden')),
+  quick_links INTEGER NOT NULL CHECK (quick_links IN (0, 1)),
+  reduce_motion INTEGER NOT NULL CHECK (reduce_motion IN (0, 1)),
+  density TEXT NOT NULL CHECK (density IN ('comfortable', 'compact'))
+) STRICT`;
+const versionTwoSchema = [...workspaceSchema, ...librarySchema];
+const schema = [...versionTwoSchema, themesSchema];
+const schemas = new Map([[1, workspaceSchema], [2, versionTwoSchema], [3, schema]]);
+
+function appearanceValues({ theme, accent, wallpaper, clock, quickLinks, reduceMotion, density }) {
+  return [theme, accent, wallpaper, clock, Number(quickLinks), Number(reduceMotion), density];
+}
+
+function seedAppearance(db) {
+  db.prepare('INSERT INTO themes VALUES (1, ?, ?, ?, ?, ?, ?, ?)').run(...appearanceValues(defaultAppearance));
+}
+
+function readAppearance(db) {
+  const row = db.prepare('SELECT * FROM themes WHERE id = 1').get();
+  if (!row) throw new Error('Missing appearance settings');
+  const { theme, accent, wallpaper, clock, quick_links, reduce_motion, density } = row;
+  if (![0, 1].includes(quick_links) || ![0, 1].includes(reduce_motion)) {
+    throw new Error('Invalid appearance settings');
+  }
+  const appearance = parseAppearance({
+    theme, accent, wallpaper, clock, quickLinks: Boolean(quick_links), reduceMotion: Boolean(reduce_motion), density,
+  });
+  if (!appearance) throw new Error('Invalid appearance settings');
+  return appearance;
+}
 
 function transaction(db, write) {
   db.exec('BEGIN IMMEDIATE');
@@ -167,17 +202,18 @@ function readWindow(row) {
 
 function readState(db) {
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  const expectedSchema = version === 1 ? workspaceSchema : schema;
+  const expectedSchema = schemas.get(version);
   const objects = db.prepare('SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL').all().map(row => row.sql);
   if (db.prepare('PRAGMA application_id').get().application_id !== applicationID
-      || (version !== 1 && version !== schemaVersion)
+      || !expectedSchema
       || db.prepare('PRAGMA journal_mode').get().journal_mode !== 'delete'
       || !isDeepStrictEqual(objects.sort(), [...expectedSchema].sort())) throw new Error('Unknown workspace database');
   const checks = db.prepare('PRAGMA quick_check').all();
   if (checks.length !== 1 || checks[0].quick_check !== 'ok' || db.prepare('PRAGMA foreign_key_check').get()) {
     throw new Error('Invalid workspace database');
   }
-  if (version === schemaVersion) validateLibraryOwners(db);
+  if (version >= 2) validateLibraryOwners(db);
+  const appearance = version === schemaVersion ? readAppearance(db) : defaultAppearance;
 
   const row = db.prepare('SELECT * FROM restore_state WHERE id = 1').get();
   const preferences = db.prepare("SELECT value FROM preferences WHERE key = 'searchEngine'").get();
@@ -219,7 +255,7 @@ function readState(db) {
       if (paths.has(tab.id)) tab.pathCiphertext = paths.get(tab.id);
     }
   }
-  return { version, saved, windowState: readWindow(row), unclean: row.clean_exit === 0 };
+  return { version, saved, appearance, windowState: readWindow(row), unclean: row.clean_exit === 0 };
 }
 
 function entry(filename, directory = false) {
@@ -329,6 +365,7 @@ function completeStage(directory, marker, reservation, freshState, storage) {
       initial ??= readInitialState(directory, freshState, storage);
       transaction(db, () => {
         db.exec(`${schema.join(';')}; PRAGMA application_id = ${applicationID}; PRAGMA user_version = ${schemaVersion};`);
+        seedAppearance(db);
         db.exec("INSERT INTO preferences VALUES ('searchEngine', 'google')");
         db.prepare('INSERT INTO restore_state (id, active_workspace_id, clean_exit) VALUES (1, ?, 1)').run(initial.active);
         writeState(db, initial);
@@ -367,17 +404,34 @@ function openStore(profileDirectory, freshState, pathStorage) {
 
   const db = openDatabase(filename);
   try {
-    const { version, saved, windowState, unclean } = readState(db);
+    const { version, saved, appearance, windowState, unclean } = readState(db);
     const { live: state, protectedTabs } = restorePaths(saved, pathStorage);
     let previous = saved;
     let paths = protectedTabs;
+    let currentAppearance = appearance;
     transaction(db, () => {
-      if (version === 1) db.exec(`${librarySchema.join(';')}; PRAGMA user_version = ${schemaVersion};`);
+      if (version === 1) db.exec(librarySchema.join(';'));
+      if (version < schemaVersion) {
+        db.exec(themesSchema);
+        seedAppearance(db);
+        db.exec(`PRAGMA user_version = ${schemaVersion}`);
+      }
       db.exec(`UPDATE downloads SET status = 'interrupted' WHERE status = 'progressing';
         UPDATE restore_state SET clean_exit = 0 WHERE id = 1 AND clean_exit = 1`);
     });
     return {
       state, windowState, unclean, library: createLibrary(db, pathStorage),
+      get appearance() { return { ...currentAppearance }; },
+      saveAppearance(value) {
+        const next = parseAppearance(value);
+        if (!next) throw new Error('Invalid appearance settings');
+        transaction(db, () => {
+          const { changes } = db.prepare(`UPDATE themes SET theme = ?, accent = ?, wallpaper = ?, clock = ?,
+            quick_links = ?, reduce_motion = ?, density = ? WHERE id = 1`).run(...appearanceValues(next));
+          if (changes !== 1) throw new Error('Missing appearance settings');
+        });
+        currentAppearance = next;
+      },
       save(nextState) {
         const next = prepareState(nextState, pathStorage, paths);
         if (!isDeepStrictEqual(previous, next.state)) transaction(db, () => writeState(db, next.state));

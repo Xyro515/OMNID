@@ -2,6 +2,8 @@
 
 Run `npm.cmd start` from the project directory to open OMNID on Windows. A fresh profile starts with **Personal** and **Work**. Each workspace has its own tabs, cookies and site storage.
 
+[Phase 06](docs/phase-06.md) adds **Settings**. Press **Ctrl+,** or choose the gear in the sidebar to preview themes, accents and tab spacing. On a new tab, choose **Customize** to change the wallpaper, clock and quick links. Save changes to apply them across workspaces in this profile. **Esc** discards the preview.
+
 [Phase 05](docs/phase-05.md) adds a separate library for each workspace. Choose the books icon near the bottom of the sidebar, or use **Ctrl+H** for history, **Ctrl+Shift+O** for bookmarks and **Ctrl+J** for downloads. Press **Ctrl+D** to save the current page. Choose the site icon in the address bar to manage permissions.
 
 [Phase 04](docs/phase-04.md) adds SQLite storage and crash recovery. [Phase 03](docs/phase-03.md) covers account setup and identifies the workspace and site in popup titles. [Phase 02](docs/phase-02.md) covers workspace management and isolation. [Phase 01](docs/phase-01.md) covers navigation and tabs. [Phase 00](docs/phase-00.md) records the initial two-account Google and ChatGPT checks.
@@ -52,6 +54,7 @@ Use Node.js 24 from the project directory. For a fresh checkout, run `npm.cmd ci
 | `npm.cmd run test:onboarding` | Provider buttons redirected to local fixtures, popup titles, focus, labels, restart and isolated sign-out |
 | `npm.cmd run test:recovery` | Legacy migration, forced exit during a transaction, window and tab recovery, renderer crashes and newer schema refusal |
 | `npm.cmd run test:library` | Two workspaces, two loopback sites, permission grant and reset, bookmarks, history, downloads and restart |
+| `npm.cmd run test:appearance` | Settings from a live tab, keyboard focus, cancel, locked saves and retry, restart, privacy links and reset |
 
 Each Electron suite uses a loopback site and a disposable profile. The suites require the installed Electron module or an absolute path in `ELECTRON_EXE`. The tabs test deliberately interrupts a local response to exercise the error screen.
 
@@ -63,7 +66,7 @@ Run `npm.cmd run phase03:auth` for the [two-workspace setup check](docs/phase-03
 
 OMNID opens the active tab and loads the other tabs as you select them. After an unexpected exit, the current site waits for **Restore tab**. If one page crashes, use **Reload tab** or **Ctrl+R**. Forms and unsaved edits may be lost.
 
-The main process saves workspace and tab metadata, search preference, window bounds and library records in `workspaces.sqlite` in the Electron profile. Phase 05 upgrades the database to version 2. Older builds cannot read it. Chromium keeps cookies and site storage in a separate persistent partition for each workspace ID. Keep the profile private.
+The main process saves workspace and tab metadata, search preference, window bounds, appearance and library records in `workspaces.sqlite` in the Electron profile. Phase 06 upgrades the database to version 3 on first launch. Older builds cannot read it. Chromium keeps cookies and site storage in a separate persistent partition for each workspace ID. Keep the profile private.
 
 On first use, OMNID imports any valid `workspaces.json` once and leaves that file unchanged. The old file can still contain personal information. Keep `workspaces.sqlite.cutover` with the database. If startup reports a storage problem, close the app and follow the [recovery guidance](docs/phase-04.md#when-storage-is-unavailable). Removing individual files or opening the profile in an older version can make workspaces inaccessible or bring back stale data.
 

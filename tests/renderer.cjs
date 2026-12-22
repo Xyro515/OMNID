@@ -12,7 +12,28 @@ const chrome = process.env.CHROME_EXE || [
 assert.ok(chrome, 'Set CHROME_EXE to an installed Chromium browser to run the renderer test')
 
 // This substitutes only the preload contract. Partition checks need the Electron test.
-function fixture() {
+function fixture(forceReducedMotion) {
+  // Start on a minute boundary so the actual renderer timer can be fired deterministically.
+  const RealDate = Date
+  let now = new RealDate(2026, 0, 1, 13, 8).getTime()
+  window.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [now])) }
+    static now() { return now }
+  }
+  const setTimer = window.setTimeout
+  let tickClock
+  window.setTimeout = (callback, delay, ...args) => {
+    const timer = setTimer(callback, delay, ...args)
+    if (delay === 60000) {
+      tickClock = () => {
+        clearTimeout(timer)
+        tickClock = undefined
+        now += 60000
+        callback(...args)
+      }
+    }
+    return timer
+  }
   const tab = { id: 'one', title: '<i>Local fixture</i>', url: 'https://one.test/', canGoBack: true, canGoForward: true }
   const state = { active: 'a', workspaces: [
     { id: 'a', name: 'Personal', color: 'teal', active: 'one', tabs: [tab] },
@@ -34,6 +55,12 @@ function fixture() {
     command: async (cmd, arg) => {
       if (cmd === 'get') return state
       commands.push([cmd, arg])
+      if (cmd === 'setAppearance') {
+        if (!canSave) return false
+        state.appearance = { ...arg }
+        window.publish(state)
+        return true
+      }
       if (cmd === 'library') {
         if (libraryRead) {
           const { promise } = libraryRead
@@ -58,6 +85,8 @@ function fixture() {
     subscribe: callback => { window.publish = callback },
     onFocusAddress: callback => { window.focusAddressBar = callback },
     onLibrary: callback => { window.openLibrary = callback },
+    onSettings: callback => { window.showSettings = callback },
+    engineVersion: 'fixture',
     onDownloads: () => {}
   }
   window.addEventListener('load', async () => {
@@ -74,6 +103,102 @@ function fixture() {
     const issued = (cmd, value) => check(commands.some(([c, v]) => c === cmd && v === value), cmd)
     try {
       check(find('#tabs').textContent.includes(tab.title) && !find('#tabs i'), 'title was not literal')
+      const settings = find('#settings-dialog')
+      const root = document.documentElement
+      const openSettings = async () => {
+        check(find('#settings-btn')?.offsetWidth, 'missing settings button')
+        click('#settings-btn')
+        await managerReady(() => settings.open)
+        const rect = settings.getBoundingClientRect()
+        check(rect.top >= 46 && rect.bottom <= innerHeight, 'settings under caption or clipped')
+        check(settings.scrollWidth <= settings.clientWidth, 'settings overflow')
+      }
+      const closeSettings = () => managerReady(() => !settings.open)
+      const options = find('#settings-scroll')
+      await openSettings()
+      check(document.activeElement.dataset.panel === 'appearance', 'settings opening focus')
+      check(find('#theme-choices canvas').width > 0 && find('#settings-save').disabled, 'initial preview')
+      const settingsFailures = []
+      const verifySettings = (condition, message) => { if (!condition) settingsFailures.push(message) }
+      const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
+      const switchDuration = () => parseFloat(getComputedStyle(find('[name=reduceMotion]'), '::after').transitionDuration)
+      if (forceReducedMotion) check(reducedMotion, 'forced OS reduced motion was not active')
+      verifySettings(reducedMotion ? switchDuration() === 0 : switchDuration() > 0, 'OS motion preference ignored by switch')
+      const luminance = rgb => {
+        const channels = rgb.match(/[\d.]+/g).slice(0, 3).map(n => Number(n) / 255)
+        const [r, g, b] = channels.map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)
+        return .2126 * r + .7152 * g + .0722 * b
+      }
+      const readable = (foreground, background) => {
+        const values = [luminance(foreground), luminance(background)]
+        return (Math.max(...values) + .05) / (Math.min(...values) + .05) >= 4.5
+      }
+      for (const theme of ['midnight', 'plum', 'graphite']) {
+        click('[name=theme][value=' + theme + ']')
+        check(readable(getComputedStyle(find('.settings-note')).color, getComputedStyle(settings).backgroundColor),
+          'settings text contrast ' + theme)
+        check(options.scrollWidth <= options.clientWidth, 'appearance overflow')
+      }
+      for (const accent of document.querySelectorAll('[name=accent]')) {
+        accent.click()
+        const primary = getComputedStyle(find('#settings-save'))
+        check(readable(primary.color, primary.backgroundColor), 'primary contrast ' + accent.value)
+      }
+      click('[name=theme][value=plum]')
+      click('[name=accent][value=teal]')
+      click('[name=reduceMotion]')
+      check(root.dataset.theme === 'plum' && root.dataset.accent === 'teal' && root.hasAttribute('data-reduce-motion'), 'live theme')
+      verifySettings(switchDuration() === 0, 'app reduced motion ignored by switch')
+      for (const panel of ['privacy', 'about', 'newtab']) {
+        click('[data-panel=' + panel + ']')
+        check(options.scrollWidth <= options.clientWidth, 'horizontal overflow in ' + panel)
+      }
+      const previewTime = find('#preview-time')
+      const clock = find('#clock')
+      check(previewTime.textContent === '13:08', 'initial 24-hour preview')
+      tickClock()
+      verifySettings(clock.textContent === '13:09' && previewTime.textContent === clock.textContent,
+        '24-hour preview did not follow the minute timer')
+      const clockFormat = find('[name=clock]')
+      const setClockFormat = value => {
+        clockFormat.value = value
+        clockFormat.dispatchEvent(new Event('change', { bubbles: true }))
+      }
+      setClockFormat('12h')
+      check(previewTime.textContent === '1:09 PM', 'initial 12-hour preview')
+      tickClock()
+      verifySettings(clock.textContent === '1:10 PM' && previewTime.textContent === clock.textContent,
+        '12-hour preview did not follow the minute timer')
+      setClockFormat('hidden')
+      tickClock()
+      verifySettings(clock.hidden && find('#date').hidden && previewTime.textContent === '',
+        'minute timer revealed the hidden clock')
+      check(!settingsFailures.length, settingsFailures.join(' | '))
+      click('[name=wallpaper][value=orbit]')
+      click('[name=quickLinks]')
+      check(find('#links').hidden && find('#landscape').dataset.scene === 'orbit', 'new tab preview')
+      settings.dispatchEvent(new Event('cancel', { cancelable: true }))
+      await closeSettings()
+      check(root.dataset.theme === 'graphite' && !root.hasAttribute('data-reduce-motion') &&
+        !find('#links').hidden && document.activeElement.id === 'settings-btn', 'settings cancel and focus')
+      await openSettings()
+      click('[name=theme][value=midnight]')
+      const spacing = find('[name=density]')
+      spacing.value = 'compact'
+      spacing.dispatchEvent(new Event('change', { bubbles: true }))
+      canSave = false
+      click('#settings-save')
+      await managerReady(() => find('#settings-message').textContent)
+      check(settings.open && !state.appearance && !find('#settings-save').disabled, 'settings failure recovery')
+      canSave = true
+      click('#settings-save')
+      await closeSettings()
+      check(state.appearance.theme === 'midnight' && root.dataset.density === 'compact', 'settings saved')
+      await openSettings()
+      click('#settings-reset')
+      click('#settings-save')
+      await closeSettings()
+      check(root.dataset.theme === 'graphite' && root.dataset.density === 'comfortable', 'reset settings')
       const add = find('#new-workspace')
       add.click()
       const field = document.activeElement
@@ -396,21 +521,23 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-renderer-'))
 try {
   const src = path.join(__dirname, '../src')
   fs.cpSync(path.join(src, 'brand'), path.join(root, 'brand'), { recursive: true })
-  for (const file of ['style.css', 'ui.js', 'landscape.js', 'manager.css', 'manager.js', 'library.css', 'library.js']) {
+  for (const file of ['style.css', 'ui.js', 'landscape.js', 'manager.css', 'manager.js', 'library.css', 'library.js', 'settings.css', 'settings.js']) {
     fs.copyFileSync(path.join(src, file), path.join(root, file))
   }
   const html = fs.readFileSync(path.join(src, 'index.html'), 'utf8')
   const index = path.join(root, 'index.html')
   fs.writeFileSync(index, html.replace('<script src="ui.js">', '<script src="fixture.js"></script><script src="ui.js">'))
-  fs.writeFileSync(path.join(root, 'fixture.js'), '(' + fixture.toString() + ')()')
-  for (const [width, height] of [[640, 420], [640, 820], [1280, 820]]) {
+  for (const [width, height, reducedMotion = false] of [[1280, 820, true], [640, 420], [640, 820], [1280, 820]]) {
+    fs.writeFileSync(path.join(root, 'fixture.js'), '(' + fixture.toString() + ')(' + reducedMotion + ')')
+    const scenario = width + 'x' + height + (reducedMotion ? ' with OS reduced motion' : '')
     const dom = execFileSync(chrome, [
       '--headless', '--disable-background-networking', '--no-first-run', '--no-default-browser-check',
       '--user-data-dir=' + path.join(root, 'profile'), '--window-size=' + width + ',' + height,
+      ...(reducedMotion ? ['--force-prefers-reduced-motion'] : []),
       '--dump-dom', pathToFileURL(index).href
     ], { windowsHide: true, timeout: 20000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-    assert.equal(dom.match(/data-result="([^"]*)"/)?.[1], 'pass', 'Renderer at ' + width + 'x' + height)
-    console.log('Passed renderer controls at ' + width + 'x' + height)
+    assert.equal(dom.match(/data-result="([^"]*)"/)?.[1], 'pass', 'Renderer at ' + scenario)
+    console.log('Passed renderer controls at ' + scenario)
   }
 } finally {
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
