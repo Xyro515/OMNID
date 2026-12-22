@@ -9,6 +9,9 @@ function createWorkspaceManager(call) {
   const archive = $('archive-workspace');
   const remove = $('delete-workspace');
   const choose = $('switch-workspace');
+  const setupToggle = $('setup-toggle');
+  const summary = $('manager-summary');
+  let setup = false;
   let selected;
   let opener;
   let busy = false;
@@ -30,7 +33,21 @@ function createWorkspaceManager(call) {
     if (text) message.scrollIntoView({ block: 'nearest' });
   }
 
-  function present(state, id) {
+  function setMode(showSetup) {
+    setup = showSetup && !setupToggle.hidden;
+    dialog.classList.toggle('setting-up', setup);
+    setupToggle.textContent = setup ? 'Details' : 'Account setup';
+    $('workspace-fields').hidden = setup;
+    name.disabled = setup;
+    dialog.querySelector('.lifecycle').hidden = setup;
+    for (const id of ['google-step', 'chatgpt-step', 'label-step', 'setup-note']) $(id).hidden = !setup;
+    $('save-workspace').textContent = setup ? 'Save label' : 'Save changes';
+    summary.textContent = setup ? 'Account setup · Current workspace' : summary.dataset.details;
+    notice('');
+    dialog.querySelector('.detail-scroll').scrollTop = 0;
+  }
+
+  function present(state, id, showSetup = false) {
     const spaces = state.workspaces;
     selected = spaces.find(w => w.id === id) || spaces.find(w => w.id === state.active);
     const current = selected.id === state.active;
@@ -64,7 +81,7 @@ function createWorkspaceManager(call) {
     }
     const count = selected.tabs.length;
     const status = pending ? 'Deletion incomplete' : archived ? 'Archived' : current ? 'Current workspace' : 'Available';
-    $('manager-summary').textContent = status + ' · ' + count + (count === 1 ? ' tab' : ' tabs');
+    summary.dataset.details = status + ' · ' + count + (count === 1 ? ' tab' : ' tabs');
     $('manager-title').textContent = selected.name;
     $('manager-title').title = selected.name;
     const badge = $('manager-badge');
@@ -85,9 +102,10 @@ function createWorkspaceManager(call) {
       : pending ? 'This workspace is locked. Retry deletion to finish clearing its site data.'
       : archived ? 'Restore to use these tabs and site data again.'
       : 'Archiving closes tabs and popups but keeps saved addresses and site data.';
-    notice('');
-    dialog.querySelector('.detail-scroll').scrollTop = 0;
-    $('manage-' + selected.id).focus();
+    setupToggle.hidden = !current || archived || pending;
+    setMode(showSetup);
+    if (setup) $('open-google').focus({ preventScroll: true });
+    else $('manage-' + selected.id).focus();
   }
 
   async function open(event) {
@@ -98,7 +116,7 @@ function createWorkspaceManager(call) {
       if (!await call('manage', true)) throw Error();
       const state = await call('get');
       dialog.showModal();
-      present(state, state.active);
+      present(state, state.active, opener === $('account-entry') || opener === $('account-tools'));
     } catch {
       dialog.close();
       await call('manage', false);
@@ -114,7 +132,7 @@ function createWorkspaceManager(call) {
     try {
       if (!await call('manage', false)) throw Error();
       dialog.close();
-      (opener?.offsetWidth ? opener : $('manage-workspaces')).focus();
+      (opener?.offsetWidth ? opener : $('account-tools')).focus();
       return true;
     } catch {
       notice('Could not return to the browser. Try again.', true);
@@ -135,7 +153,8 @@ function createWorkspaceManager(call) {
         notice('Could not complete this change. Review the workspace details.', true);
         return false;
       }
-      present(state, id);
+      present(state, id, setup);
+      if (setup) $('save-workspace').focus({ preventScroll: true });
       if (selected.deleting) notice('Some site data may remain. Retry deletion.', true);
       else if (ok) notice(success);
       else notice('Deletion cancelled.');
@@ -157,7 +176,42 @@ function createWorkspaceManager(call) {
     }
   }
 
+  function hasDraft() {
+    return name.value !== selected.name || form.elements.namedItem('color').value !== (selected.color || 'rose')
+      || account.value !== (selected.label || '');
+  }
+
+  async function openProvider(provider) {
+    if (busy || !setup || !dialog.open) return;
+    if (hasDraft()) {
+      notice('Save the label or undo your edit before opening a site.', true);
+      account.focus();
+      return;
+    }
+    busy = true;
+    dialog.setAttribute('aria-busy', 'true');
+    try {
+      if (!await call('openProvider', { workspaceId: selected.id, provider })) throw Error();
+    } catch {
+      notice('Could not open the site. Check the active workspace and try again.', true);
+      return;
+    } finally {
+      busy = false;
+      dialog.removeAttribute('aria-busy');
+    }
+    await close();
+  }
+
   $('manage-workspaces').onclick = $('workspace-label').onclick = open;
+  $('account-entry').onclick = $('account-tools').onclick = open;
+  setupToggle.onclick = () => {
+    if (busy) return;
+    if (hasDraft()) return notice('Save your changes or undo your edits first.', true);
+    setMode(!setup);
+    (setup ? $('open-google') : name).focus();
+  };
+  $('open-google').onclick = () => openProvider('google');
+  $('open-chatgpt').onclick = () => openProvider('chatgpt');
   $('manager-close').onclick = close;
   dialog.oncancel = event => { event.preventDefault(); close(); };
   $('manager-new').onclick = async () => {
@@ -168,7 +222,7 @@ function createWorkspaceManager(call) {
     event.preventDefault();
     run('updateWorkspace', {
       id: selected.id, name: name.value.trim(), color: form.elements.namedItem('color').value, label: account.value.trim(),
-    }, 'Changes saved.');
+    }, setup ? (account.value.trim() ? 'Label saved on this device.' : 'Label cleared.') : 'Changes saved.');
   };
   choose.onclick = async () => {
     if (await run('workspace', selected.id, 'Workspace selected.')) await close();

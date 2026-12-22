@@ -1,4 +1,4 @@
-// Run with Node so the fixture stays at the same origin across both Electron launches.
+// Run with Node so the fixture stays at the same origin across Electron launches.
 const { strict: assert } = require('node:assert')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
@@ -12,10 +12,16 @@ async function run() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-smoke-'))
   const tabs = process.argv.includes('--tabs')
   const workspaces = process.argv.includes('--workspaces')
+  const onboarding = process.argv.includes('--onboarding')
   let offline = true
   const server = http.createServer((req, res) => {
     if (workspaces && req.url === '/moved' && !req.headers.referer) {
       res.setHeader('X-Workspace-Fixture', 'fresh')
+    }
+    if (onboarding && req.url === '/provider-redirect') {
+      res.writeHead(302, { Location: '/callback?code=fixture-only#private' })
+      res.end()
+      return
     }
     if (req.url === '/slow') return
     if (req.url === '/fail' && offline) {
@@ -38,7 +44,8 @@ async function run() {
       server.listen(0, '127.0.0.1', resolve)
     })
     const origin = 'http://127.0.0.1:' + server.address().port
-    const [driver, ...steps] = workspaces ? ['phase02-driver.cjs', 'archive', 'delete', 'verify']
+    const [driver, ...steps] = onboarding ? ['phase03-driver.cjs', 'setup', 'resume']
+      : workspaces ? ['phase02-driver.cjs', 'archive', 'delete', 'verify']
       : tabs ? ['phase01-driver.cjs', 'tabs', 'restore-tabs'] : ['electron-driver.cjs', 'seed', 'restart']
     for (const step of steps) {
       const child = spawn(electron, [

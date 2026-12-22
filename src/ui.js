@@ -220,6 +220,10 @@ function render(state) {
     spaceSignature = signature;
     renderSpaces(spaces);
     $('workspace-label').dataset.color = next.color || 'rose';
+    $('account-entry').dataset.color = next.color || 'rose';
+    $('account-name').textContent = next.name;
+    $('account-tools').title = 'Account setup · ' + next.name;
+    $('account-tools').setAttribute('aria-label', 'Account setup for ' + next.name);
     $('workspace-label').textContent = next.name;
     $('workspace-label').title = 'Manage workspaces · ' + next.name;
     $('workspace-label').setAttribute('aria-label', 'Manage workspaces, current workspace ' + next.name);
@@ -310,7 +314,10 @@ for (const input of [address, $('query')]) {
     }
   };
 }
-address.onfocus = () => address.select();
+address.onfocus = () => {
+  // Native focus can return mid-edit when a provider tab finishes loading.
+  if (address.value === current?.url) address.select();
+};
 workspaceForm.onsubmit = async event => {
   event.preventDefault();
   if (await call('create', workspaceName.value)) focusAddress();

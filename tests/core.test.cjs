@@ -167,9 +167,11 @@ async function startWithState(raw, { confirm, clearData, rename, locked = false,
   let quit = false;
   let error;
   let win;
+  let focusedContents;
   let command;
   const writes = [];
   const visible = new Set();
+  const tabViews = [];
   let menu;
   let savedRaw = raw;
   let temporaryRaw;
@@ -182,7 +184,11 @@ async function startWithState(raw, { confirm, clearData, rename, locked = false,
     navigationHistory = { canGoBack: () => false, canGoForward: () => false };
     setWindowOpenHandler(handler) { this.open = handler; }
     send(channel) { this.emit(channel); }
-    focus() {}
+    focus() {
+      focusedContents = this;
+      this.focusCount = (this.focusCount ?? 0) + 1;
+    }
+    isFocused() { return focusedContents === this; }
     getURL() { return this.url; }
     getTitle() { return ''; }
     getZoomLevel() { return this.zoomLevel ?? 0; }
@@ -206,7 +212,11 @@ async function startWithState(raw, { confirm, clearData, rename, locked = false,
       win = this;
       this.options = options;
       this.webContents = new Contents();
+      focusedContents = this.webContents;
       this.webContents.mainFrame = {};
+      this.on('blur', () => { this.focused = false; });
+      this.on('focus', () => { this.focused = true; });
+      this.focused = true;
       this.contentView = {
         addChildView: view => visible.add(view),
         removeChildView: view => visible.delete(view),
@@ -218,6 +228,7 @@ async function startWithState(raw, { confirm, clearData, rename, locked = false,
     }
     getContentSize() { return [1280, 820]; }
     isDestroyed() { return false; }
+    isFocused() { return this.focused; }
     isFullScreen() { return Boolean(this.fullScreen); }
     setFullScreen(value) { this.fullScreen = value; }
     focus() {}
@@ -226,6 +237,7 @@ async function startWithState(raw, { confirm, clearData, rename, locked = false,
     constructor({ webPreferences }) {
       this.webContents = new Contents();
       this.webContents.session = webPreferences.session;
+      tabViews.push(this);
     }
     setBounds(bounds) { this.bounds = bounds; }
     setVisible(value) { this.visible = value; }
@@ -286,9 +298,312 @@ async function startWithState(raw, { confirm, clearData, rename, locked = false,
   const fromMain = require('node:module').createRequire(file);
   load(name => ({ electron, 'node:fs': mockedFS })[name] ?? fromMain(name), require('node:path').dirname(file));
   await new Promise(resolve => setImmediate(resolve));
-  return { win, quit, error, visible, writes, command, partitions, cleanup, lockRequests,
+  return { win, quit, error, visible, tabViews, writes, command, partitions, cleanup, lockRequests,
     getMenu: () => menu, getSavedRaw: () => savedRaw };
 }
+
+function deliverPopup(opener, { url = 'about:blank', committedURL = '', frameOrigin, partition = opener.session } = {}) {
+  const options = opener.open({ url }).overrideBrowserWindowOptions;
+  const popup = new EventEmitter();
+  popup.webContents = new opener.constructor();
+  popup.webContents.session = partition;
+  popup.webContents.url = committedURL;
+  if (frameOrigin !== undefined) popup.webContents.mainFrame = { origin: frameOrigin };
+  popup.setTitle = title => { popup.title = title; };
+  popup.setTitle(options?.title);
+  popup.isDestroyed = () => popup.webContents.isDestroyed();
+  popup.updatePageTitle = title => {
+    let prevented = false;
+    popup.emit('page-title-updated', { preventDefault: () => { prevented = true; } }, title);
+    if (!prevented) popup.setTitle(title);
+  };
+  opener.emit('did-create-window', popup, { url });
+  return popup;
+}
+
+test('fixed provider commands reject invalid payloads and accept only the current usable workspace', () => {
+  const state = exampleState();
+  const [personal, work] = state.workspaces;
+  const valid = { workspaceId: work.id, provider: 'google' };
+  for (const provider of ['google', 'chatgpt']) {
+    assert.equal(canRun(state, 'openProvider', { ...valid, provider }), true);
+  }
+  for (const payload of [
+    undefined, null, [], 'google', {}, { provider: 'google' }, { workspaceId: work.id },
+    { ...valid, workspaceId: personal.id }, { ...valid, workspaceId: work.id.toUpperCase() },
+    { ...valid, provider: 'Google' }, { ...valid, provider: 'constructor' },
+    { ...valid, provider: 'https://accounts.google.com/' }, { ...valid, url: 'https://example.test/' },
+    { ...valid, label: 'Other' }, Object.create(valid),
+  ]) {
+    assert.equal(canRun(state, 'openProvider', payload), false);
+  }
+  for (const key of ['archived', 'deleting']) {
+    const unusable = structuredClone(state);
+    unusable.workspaces[1][key] = true;
+    assert.equal(canRun(unusable, 'openProvider', valid), false);
+  }
+  work.id = state.active = 'malformed';
+  assert.equal(canRun(state, 'openProvider', { ...valid, workspaceId: work.id }), false);
+});
+
+test('provider commands save fresh tabs before loading and defer manager launches until attachment', async () => {
+  const initial = exampleState();
+  const [personal, work] = initial.workspaces;
+  work.tabs[0].pinned = true;
+  let failRename = false;
+  const { win, command, visible, tabViews, getSavedRaw } = await startWithState(JSON.stringify(initial), {
+    rename() { if (failRename) throw new Error('synthetic rename failure'); },
+  });
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  const [oldView] = visible;
+  const launch = (provider, workspaceId = work.id) => run('openProvider', { workspaceId, provider });
+  assert.equal(run('updateWorkspace', { id: work.id, name: work.name, color: work.color, label: 'Manual identity' }), true);
+  const before = structuredClone(run('get'));
+  const savedBefore = getSavedRaw();
+  failRename = true;
+  assert.equal(launch('google'), false);
+  assert.deepEqual(run('get'), before);
+  assert.equal(getSavedRaw(), savedBefore);
+  assert.deepEqual([...visible], [oldView]);
+  assert.deepEqual(tabViews, [oldView]);
+  assert.deepEqual(oldView.webContents.requests, ['about:blank']);
+
+  failRename = false;
+  assert.equal(launch('google', personal.id), false);
+  assert.equal(launch('google'), true);
+  const [google] = visible;
+  const savedWork = JSON.parse(getSavedRaw()).workspaces[1];
+  assert.equal(savedWork.label, 'Manual identity');
+  assert.deepEqual(savedWork.tabs[0], { ...initial.workspaces[1].tabs[0] });
+  assert.equal(savedWork.tabs[1].url, 'https://accounts.google.com/');
+  assert.equal(savedWork.active, savedWork.tabs[1].id);
+  assert.equal(savedWork.tabs[1].pinned, undefined);
+  assert.deepEqual(google.webContents.requests, ['https://accounts.google.com/']);
+  assert.equal(google.webContents.session, oldView.webContents.session);
+  assert.equal(google.webContents.navigationHistory.canGoBack(), false);
+  assert.equal(google.webContents.navigationHistory.canGoForward(), false);
+  assert.equal(oldView.webContents.isDestroyed(), false);
+  win.webContents.emit('before-mouse-event', {}, { type: 'mouseMove' });
+  google.webContents.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'https://accounts.google.com/', false);
+  google.webContents.emit('did-navigate', {}, 'https://accounts.google.com/');
+  assert.equal(google.webContents.focusCount, 1);
+
+  assert.equal(run('manage', true), true);
+  failRename = true;
+  assert.equal(launch('chatgpt'), false);
+  assert.equal(JSON.parse(getSavedRaw()).workspaces[1].active, savedWork.active);
+  assert.deepEqual(tabViews, [oldView, google]);
+  failRename = false;
+  assert.equal(launch('chatgpt'), true);
+  assert.equal(visible.size, 0);
+  assert.deepEqual(tabViews, [oldView, google]);
+  const staged = JSON.parse(getSavedRaw()).workspaces[1];
+  assert.equal(staged.active, staged.tabs[2].id);
+  assert.equal(staged.tabs[2].url, 'https://chatgpt.com/');
+  assert.equal(run('manage', false), true);
+  const [chatgpt] = visible;
+  assert.deepEqual(chatgpt.webContents.requests, ['https://chatgpt.com/']);
+  assert.equal(chatgpt.webContents.session, oldView.webContents.session);
+  assert.equal(chatgpt.webContents.focusCount, undefined);
+  chatgpt.webContents.emit('did-navigate', {}, 'https://chatgpt.com/');
+  assert.equal(chatgpt.webContents.focusCount, 1);
+  assert.equal(google.webContents.focusCount, 1);
+});
+
+test('a loading provider tab gives up deferred focus after shell interaction, blur, or failure', async t => {
+  function press(contents, key, modifiers = {}) {
+    let prevented = false;
+    contents.emit('before-input-event', { preventDefault: () => { prevented = true; } },
+      { type: 'keyDown', key, ...modifiers });
+    return prevented;
+  }
+
+  const interruptions = {
+    'Ctrl+L from the pending view'({ win, page }) {
+      assert.equal(press(page, 'l', { control: true }), true);
+      assert.equal(win.webContents.focusCount, 1);
+    },
+    'mouse down in the shell'({ win }) {
+      win.webContents.emit('before-mouse-event', {}, { type: 'mouseDown' });
+    },
+    'Tab in the shell'({ win }) {
+      assert.equal(press(win.webContents, 'Tab'), false);
+    },
+    'typing in the shell'({ win }) {
+      assert.equal(press(win.webContents, 'a'), false);
+    },
+    'manager reopening'({ run }) {
+      assert.equal(run('manage', true), true);
+      assert.equal(run('manage', false), true);
+    },
+    'window blur followed by focus'({ win }) {
+      win.emit('blur');
+      win.emit('focus');
+    },
+    'window no longer focused at commit'({ win }) {
+      win.focused = false;
+    },
+    'a navigation failure followed by retry'({ run, page, url }) {
+      page.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', url, false);
+      assert.equal(run('get').workspaces[1].tabs.at(-1).error, null);
+      page.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', url, true);
+      assert.equal(run('get').workspaces[1].tabs.at(-1).error, 'navigation');
+      assert.equal(run('reload'), true);
+      assert.equal(page.requests.at(-1), url);
+    },
+    'stopping the load'({ run, page, url }) {
+      assert.equal(run('stop'), true);
+      page.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: false });
+    },
+    'an aborted load followed by retry'({ run, page, url }) {
+      page.emit('did-fail-load', {}, -3, 'ERR_ABORTED', url, true);
+      page.emit('did-stop-loading');
+      assert.equal(run('get').workspaces[1].tabs.at(-1).error, 'navigation');
+      assert.equal(run('reload'), true);
+    },
+  };
+
+  for (const [name, interrupt] of Object.entries(interruptions)) {
+    await t.test(name, async () => {
+      const initial = exampleState();
+      const { win, command, visible } = await startWithState(JSON.stringify(initial));
+      const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+      assert.equal(run('openProvider', { workspaceId: initial.active, provider: 'google' }), true);
+      const [{ webContents: page }] = visible;
+      const url = 'https://accounts.google.com/';
+      assert.deepEqual(page.requests, [url]);
+      assert.equal(page.focusCount, undefined);
+      interrupt({ win, run, page, url });
+      page.emit('did-navigate', {}, url);
+      assert.equal(run('get').workspaces[1].tabs.at(-1).error, null);
+      assert.equal(page.focusCount, undefined);
+    });
+  }
+});
+
+test('Ctrl+L retains shell focus against native focus before the first provider commit', async () => {
+  const initial = exampleState();
+  const { win, command, visible } = await startWithState(JSON.stringify(initial));
+  const shell = win.webContents;
+  const run = (name, arg) => command({ sender: shell, senderFrame: shell.mainFrame }, name, arg);
+  run('openProvider', { workspaceId: initial.active, provider: 'google' });
+  const [{ webContents: page }] = visible;
+  shell.emit('before-input-event', { preventDefault() {} }, { type: 'keyDown', key: 'l', control: true });
+  assert.equal(shell.isFocused(), true);
+
+  const redirected = 'https://accounts.google.com/signin';
+  page.emit('did-redirect-navigation', { url: redirected, isMainFrame: true });
+  page.focus(); // Chromium can focus the page before did-navigate, even while the view is hidden.
+  page.emit('did-navigate', {}, redirected);
+  page.emit('did-stop-loading');
+  assert.equal(shell.isFocused(), true);
+
+  const next = 'https://accounts.google.com/next';
+  page.emit('did-start-navigation', { url: next, isMainFrame: true, isSameDocument: false });
+  page.focus();
+  page.emit('did-navigate', {}, next);
+  page.emit('did-stop-loading');
+  assert.equal(page.isFocused(), true);
+});
+
+test('blank popup titles use only the popup frame origin and identify unavailable origins', async () => {
+  const initial = exampleState();
+  const { visible } = await startWithState(JSON.stringify(initial));
+  const [{ webContents: opener }] = visible;
+  opener.url = 'https://opener.example.test/';
+  opener.mainFrame = { origin: 'https://opener.example.test' };
+  const title = origin => `OMNID | ${origin} | Work [${initial.active.slice(0, 8)}]`;
+  const inherited = 'https://inherited.example.test:8443';
+  const popup = deliverPopup(opener, { frameOrigin: inherited });
+  assert.equal(popup.title, title(inherited));
+  popup.webContents.emit('did-navigate', {}, 'https://redirect.example.test/private');
+  assert.equal(popup.title, title('https://redirect.example.test'));
+  popup.webContents.mainFrame.origin = 'http://other.example.test';
+  popup.webContents.emit('did-navigate', {}, 'about:blank');
+  assert.equal(popup.title, title('http://other.example.test'));
+  popup.webContents.emit('did-navigate-in-page', {}, 'about:blank#section', true);
+  assert.equal(popup.title, title('http://other.example.test'));
+  popup.updatePageTitle('Untrusted website title');
+  assert.equal(popup.title, title('http://other.example.test'));
+
+  for (const frameOrigin of [undefined, 'null', 'file://', 'blob:https://example.test/id']) {
+    const blank = deliverPopup(opener, {
+      url: 'https://requested.example.test/', committedURL: 'about:blank', frameOrigin,
+    });
+    assert.equal(blank.title, title('Unknown origin'));
+  }
+});
+
+test('popup titles use the committed origin and originating workspace across redirects and renames', async () => {
+  const initial = exampleState();
+  const [personal, work] = initial.workspaces;
+  work.label = 'Manual identity';
+  const { win, command, visible } = await startWithState(JSON.stringify(initial));
+  const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
+  const [{ webContents: opener }] = visible;
+  const requested = 'https://direct.example.test/path?code=private#fragment';
+  const { action, overrideBrowserWindowOptions: options } = opener.open({ url: requested });
+  assert.equal(action, 'allow');
+  assert.equal(options.frame, true);
+  assert.equal(options.titleBarStyle, 'default');
+  assert.deepEqual(options.webPreferences, {
+    sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, session: opener.session,
+  });
+  const marker = work.id.slice(0, 8);
+  const checkTitle = (title, origin, workspace = 'Work') => {
+    assert.match(title, /^OMNID\b/);
+    assert.ok(title.includes(workspace));
+    assert.ok(title.includes(marker));
+    if (origin) assert.ok(title.includes(origin));
+    else assert.doesNotMatch(title, /https?:\/\/|about:blank/);
+    assert.doesNotMatch(title, /path|code=|private|fragment|Manual identity|[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u);
+  };
+  checkTitle(options.title);
+  assert.equal(options.title, `OMNID | Unknown origin | Work [${marker}]`);
+  const pending = deliverPopup(opener, { url: requested });
+  checkTitle(pending.title);
+  pending.webContents.emit('did-navigate', {}, requested);
+  checkTitle(pending.title, 'https://direct.example.test');
+  const direct = deliverPopup(opener, { url: requested, committedURL: requested });
+  checkTitle(direct.title, 'https://direct.example.test');
+  const blank = deliverPopup(direct.webContents, { committedURL: 'about:blank' });
+  checkTitle(blank.title);
+  assert.equal(blank.webContents.session, opener.session);
+  assert.equal(blank.webContents.open({ url: 'file:///synthetic' }).action, 'deny');
+  assert.equal(blank.webContents.open({ url: 'https://example.test/' }).overrideBrowserWindowOptions.webPreferences.session,
+    opener.session);
+  const event = { preventDefault() { this.prevented = true; } };
+  blank.webContents.emit('will-navigate', event, 'data:text/plain,synthetic');
+  assert.equal(event.prevented, true);
+  event.prevented = false;
+  blank.webContents.emit('will-redirect', event, 'file:///synthetic');
+  assert.equal(event.prevented, true);
+  const mismatched = deliverPopup(opener, { partition: {} });
+  assert.equal(mismatched.isDestroyed(), true);
+  assert.throws(() => command({
+    sender: blank.webContents, senderFrame: win.webContents.mainFrame,
+  }, 'openProvider', { workspaceId: work.id, provider: 'google' }), /Unauthorized/);
+
+  const redirected = 'https://redirect.example.test:8443/path?code=private#fragment';
+  const neutral = blank.title;
+  blank.webContents.emit('did-redirect-navigation', { isMainFrame: true, url: redirected });
+  blank.webContents.emit('did-navigate-in-page', {}, redirected, false);
+  assert.equal(blank.title, neutral);
+  blank.webContents.emit('did-navigate', {}, redirected);
+  checkTitle(blank.title, 'https://redirect.example.test:8443');
+  direct.updatePageTitle('Untrusted website title');
+  checkTitle(direct.title, 'https://direct.example.test');
+
+  assert.equal(run('workspace', personal.id), true);
+  checkTitle(blank.title, 'https://redirect.example.test:8443');
+  assert.equal(run('updateWorkspace', {
+    id: work.id, color: work.color, name: 'Renamed\n\u202e\u2067\u2028 Team', label: work.label,
+  }), true);
+  checkTitle(blank.title, 'https://redirect.example.test:8443', 'Renamed Team');
+  checkTitle(direct.title, 'https://direct.example.test', 'Renamed Team');
+  blank.webContents.emit('did-navigate', {}, 'about:blank');
+  checkTitle(blank.title, undefined, 'Renamed Team');
+});
 
 test('invalid state startup leaves the original untouched and shows native recovery instructions', async () => {
   for (const raw of ['{broken synthetic JSON', '{"workspaces":[]}']) {
@@ -307,11 +622,8 @@ test('Ctrl+L focuses the shell only from the shell and the currently visible tab
   const state = exampleState();
   const { win, visible, command } = await startWithState(JSON.stringify(state));
   const [first] = visible;
-  const popup = new win.webContents.constructor();
-  const nested = new win.webContents.constructor();
-  popup.session = nested.session = first.webContents.session;
-  first.webContents.emit('did-create-window', { webContents: popup });
-  popup.emit('did-create-window', { webContents: nested });
+  const { webContents: popup } = deliverPopup(first.webContents);
+  const { webContents: nested } = deliverPopup(popup);
   assert.equal(nested.open({ url: 'https://example.test/' }).action, 'allow');
   assert.equal(nested.open({ url: 'file:///synthetic' }).action, 'deny');
   command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, 'workspace', state.workspaces[0].id);
@@ -472,11 +784,8 @@ test('deletion waits for owned contents, persists a failed cleanup and retries t
   });
   const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
   const [detached] = visible;
-  const popup = new win.webContents.constructor();
-  const nested = new win.webContents.constructor();
-  popup.session = nested.session = detached.webContents.session;
-  detached.webContents.emit('did-create-window', { webContents: popup });
-  popup.emit('did-create-window', { webContents: nested });
+  const { webContents: popup } = deliverPopup(detached.webContents);
+  const { webContents: nested } = deliverPopup(popup);
   const closeNested = nested.close.bind(nested);
   nested.close = () => {};
   assert.equal(run('workspace', personal.id), true);
@@ -493,8 +802,7 @@ test('deletion waits for owned contents, persists a failed cleanup and retries t
   assert.equal(detached.webContents.isDestroyed(), true);
   assert.equal(popup.isDestroyed(), true);
   assert.equal(nested.open({ url: 'https://example.test/' }).action, 'deny');
-  const late = new win.webContents.constructor();
-  nested.emit('did-create-window', { webContents: late });
+  const { webContents: late } = deliverPopup(nested);
   assert.equal(late.isDestroyed(), true);
   closeNested();
   assert.equal(await deletion, false);
@@ -615,9 +923,7 @@ test('archive preserves the target session and tab selection and disables stale 
   const run = (name, arg) => command({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, name, arg);
   const [view] = visible;
   view.webContents.emit('did-navigate', {}, 'https://example.test/account/%6cogin/private?code=secret');
-  const popup = new win.webContents.constructor();
-  popup.session = view.webContents.session;
-  view.webContents.emit('did-create-window', { webContents: popup });
+  const { webContents: popup } = deliverPopup(view.webContents);
   run('tabMenu', work.active);
   const destination = getMenu().find(item => item.label === 'Move to workspace').submenu[0];
   assert.equal(await run('archiveWorkspace', personal.id), true);

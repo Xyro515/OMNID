@@ -21,10 +21,12 @@ function fixture() {
   window.prompt = () => { throw Error('prompt unavailable') }
   const commands = []
   let deleteResult = 'cancel'
+  let allowLaunch = false
   window.browser = {
     command: async (cmd, arg) => {
       if (cmd === 'get') return state
       commands.push([cmd, arg])
+      if (cmd === 'openProvider') return allowLaunch
       if (cmd === 'deleteWorkspace') {
         if (deleteResult === 'disk-error') throw Error('synthetic write failure')
         if (deleteResult === 'pending') state.workspaces.find(w => w.id === arg).deleting = true
@@ -157,6 +159,33 @@ function fixture() {
       await managerReady(() => !manager.open)
       issued('manage', false)
       check(!manager.open && document.activeElement.id === 'manage-workspaces', 'manager focus return')
+      check(find('#account-entry'), 'missing account setup entry')
+      click('#account-entry')
+      await managerReady(() => manager.open)
+      check(document.activeElement.id === 'open-google', 'Google action should receive focus')
+      check(!find('#google-step').hidden && !find('#chatgpt-step').hidden, 'setup steps hidden')
+      check(find('#workspace-fields').hidden && find('.lifecycle').hidden, 'unrelated actions in setup')
+      check(!commands.some(([cmd]) => cmd === 'openProvider'), 'automatic provider visit')
+      find('#edit-label').value = 'Unsaved'
+      click('#open-google')
+      check(!commands.some(([cmd]) => cmd === 'openProvider'), 'unsaved label lost')
+      find('#edit-label').value = ''
+      click('#open-google')
+      await managerReady(() => find('#manager-message').textContent.includes('Could not open'))
+      check(manager.open, 'failed launch closed setup')
+      allowLaunch = true
+      click('#open-chatgpt')
+      await managerReady(() => !manager.open)
+      const launches = commands.filter(([cmd]) => cmd === 'openProvider').map(([, arg]) => arg)
+      check(launches.length === 2 && launches[0].provider === 'google' && launches[1].provider === 'chatgpt'
+        && launches.every(v => v.workspaceId === 'b' && Object.keys(v).length === 2), 'wrong launch payload')
+      click('#account-tools')
+      await managerReady(() => manager.open)
+      click('#manage-a')
+      check(find('#setup-toggle').hidden && find('#google-step').hidden, 'inactive setup allowed')
+      click('#manager-close')
+      await managerReady(() => !manager.open)
+      check(document.activeElement.id === 'account-tools', 'setup lost focus')
       Object.assign(active, { name: 'Updated', color: 'teal' })
       state.workspaces[0].archived = true
       window.publish(structuredClone(state))
@@ -166,6 +195,7 @@ function fixture() {
       check(find('#archive-workspace').disabled && find('#delete-workspace').disabled, 'last active guard')
       click('#manage-a')
       check(find('#archive-workspace').textContent === 'Restore', 'missing restore')
+      check(find('#setup-toggle').hidden, 'archived workspace setup allowed')
       const remove = async result => {
         deleteResult = result
         click('#delete-workspace')

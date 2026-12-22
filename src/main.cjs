@@ -2,7 +2,7 @@ const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, safeStorage,
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { address, canRun, newTab, newWorkspace, pageURL, pinnedCount, reopenURL, restore, snapshot,
+const { address, canRun, newTab, newWorkspace, pageURL, pinnedCount, providerURL, reopenURL, restore, snapshot,
   usableWorkspace } = require('./core.cjs');
 
 const chromeFile = path.join(__dirname, 'index.html');
@@ -21,10 +21,12 @@ let stateFile;
 let visible;
 let lastSnapshot;
 let managing = false;
+let providerFocus;
 const views = new Map();
 const workspaceSessions = new Map();
 const workspaceContents = new Map();
 const closingContents = new WeakMap();
+const popupTitles = new WeakMap();
 const workspaceChanges = new Set();
 
 function freshState() {
@@ -90,7 +92,12 @@ function workspaceSession(workspace) {
   return workspaceSessions.get(workspace.id);
 }
 
+function keepProviderShellFocus() {
+  if (providerFocus) providerFocus.keepShellFocus = true;
+}
+
 function focusAddress() {
+  keepProviderShellFocus();
   win.focus();
   win.webContents.focus();
   win.webContents.send('focus-address');
@@ -98,7 +105,9 @@ function focusAddress() {
 
 function bindShortcuts(contents) {
   contents.on('before-input-event', (event, input) => {
-    if (managing || input.type !== 'keyDown' || input.meta || input.isComposing || win.isDestroyed()) return;
+    if (input.type !== 'keyDown' || win.isDestroyed()) return;
+    if (contents === win.webContents) keepProviderShellFocus();
+    if (managing || input.meta || input.isComposing) return;
     if (contents !== win.webContents && contents !== visible?.webContents) return;
     const workspace = currentWorkspace();
     const index = workspace.tabs.findIndex(tab => tab.id === workspace.active);
@@ -178,6 +187,34 @@ function closeContents(contents) {
   return closing;
 }
 
+function popupTitle(workspace, origin = 'Unknown origin') {
+  const name = workspace.name.replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, ' ')
+    .replace(/\s+/g, ' ').trim() || 'Workspace';
+  return `OMNID | ${origin} | ${name} [${workspace.id.slice(0, 8)}]`;
+}
+
+function protectPopupTitle(popup, workspace) {
+  const page = popup.webContents;
+  let origin;
+  function refresh() {
+    if (!popup.isDestroyed()) popup.setTitle(popupTitle(workspace, origin));
+  }
+  function commit(url) {
+    // An initial about:blank frame can report an empty URL and an inherited origin.
+    const blank = url === '' || /^about:blank(?:[?#]|$)/.test(url);
+    const safe = pageURL(blank ? page.mainFrame?.origin : url);
+    origin = safe && safe !== 'about:blank' ? new URL(safe).origin : undefined;
+    refresh();
+  }
+  popupTitles.set(page, refresh);
+  popup.on('page-title-updated', event => event.preventDefault());
+  page.on('did-navigate', (_event, url) => commit(url));
+  page.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+    if (isMainFrame) commit(url);
+  });
+  commit(page.getURL());
+}
+
 function protect(contents, workspace, partition) {
   trackContents(workspace, contents);
   function ownsPage() {
@@ -193,6 +230,10 @@ function protect(contents, workspace, partition) {
     return {
       action: 'allow',
       overrideBrowserWindowOptions: {
+        title: popupTitle(workspace),
+        frame: true,
+        titleBarStyle: 'default',
+        fullscreen: false,
         webPreferences: { ...securePreferences, session: partition },
       },
     };
@@ -202,6 +243,7 @@ function protect(contents, workspace, partition) {
     if (page.isDestroyed()) return;
     if (ownsPage() && page.session === partition) {
       protect(page, workspace, partition);
+      protectPopupTitle(child, workspace);
     } else {
       trackContents(workspace, page);
       closeContents(page).catch(() => {});
@@ -238,6 +280,7 @@ function tabView(workspace, tab) {
     lastError = null;
     updateHistory(tab, contents);
     view.setVisible(url !== 'about:blank');
+    focusProviderTab(tab);
     if (!sameDocument && url === pendingURL) pendingURL = undefined;
     publish(persist);
   }
@@ -266,6 +309,7 @@ function tabView(workspace, tab) {
   contents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
     const failedURL = pageURL(url);
     if (!isLive() || !isMainFrame || code === -3 || !tab.loading || !failedURL || failedURL !== pendingURL) return;
+    if (providerFocus?.tabId === tab.id) providerFocus = undefined;
     pendingURL = undefined;
     tab.url = failedURL;
     tab.title = tabTitle(failedURL);
@@ -278,6 +322,7 @@ function tabView(workspace, tab) {
   });
   contents.on('did-stop-loading', () => {
     if (!isLive()) return;
+    if (providerFocus?.tabId === tab.id) providerFocus = undefined;
     // A cancelled retry or lazy restore can leave the page view hidden.
     if (!view.getVisible() && tab.url !== 'about:blank') tab.error = lastError || 'navigation';
     pendingURL = undefined;
@@ -320,14 +365,33 @@ function attach(view) {
   }
 }
 
+function focusProviderTab(tab) {
+  if (providerFocus?.tabId !== tab.id || !visible || visible !== views.get(tab.id) || !visible.getVisible()) return;
+  const { keepShellFocus } = providerFocus;
+  providerFocus = undefined;
+  const contents = visible.webContents;
+  if (contents.isDestroyed() || !win.isFocused()) return;
+  if (keepShellFocus) {
+    // Chromium may focus the hidden view before reporting the first navigation commit.
+    if (contents.isFocused()) win.webContents.focus();
+  } else {
+    contents.focus();
+  }
+}
+
 function show(persist = false) {
   if (win.isDestroyed()) return;
-  attach(managing ? undefined : activeView(currentWorkspace()));
+  const workspace = currentWorkspace();
+  const tab = activeTab(workspace);
+  if (providerFocus?.tabId !== tab.id) providerFocus = undefined;
+  attach(managing ? undefined : tabView(workspace, tab));
   layout();
+  focusProviderTab(tab);
   publish(persist);
 }
 
 function releaseTabView(id) {
+  if (providerFocus?.tabId === id) providerFocus = undefined;
   const view = views.get(id);
   views.delete(id);
   if (view && visible === view) attach(undefined);
@@ -453,7 +517,6 @@ function commitWorkspace(workspace, updated) {
   if (!trySave({ ...state, workspaces })) return false;
   Object.assign(workspace, updated);
   if (updated.label === undefined) delete workspace.label;
-  publish(false);
   return true;
 }
 
@@ -465,6 +528,7 @@ function perform(name, arg) {
     case 'get':
       return state;
     case 'manage':
+      if (arg) providerFocus = undefined;
       managing = arg;
       show();
       return true;
@@ -482,9 +546,12 @@ function perform(name, arg) {
     case 'updateWorkspace': {
       const target = state.workspaces.find(candidate => candidate.id === arg.id);
       if (workspaceChanges.has(target.id)) return false;
-      return commitWorkspace(target, {
+      if (!commitWorkspace(target, {
         ...target, name: arg.name.trim(), color: arg.color, label: arg.label?.trim() || undefined,
-      });
+      })) return false;
+      for (const contents of workspaceContents.get(target.id) ?? []) popupTitles.get(contents)?.();
+      publish(false);
+      return true;
     }
     case 'archiveWorkspace':
     case 'deleteWorkspace': {
@@ -495,7 +562,17 @@ function perform(name, arg) {
     case 'restoreWorkspace': {
       if (workspaceChanges.has(arg)) return false;
       const target = state.workspaces.find(candidate => candidate.id === arg);
-      return commitWorkspace(target, { ...target, archived: false });
+      if (!commitWorkspace(target, { ...target, archived: false })) return false;
+      publish(false);
+      return true;
+    }
+    case 'openProvider': {
+      const url = providerURL(arg.provider);
+      const tab = { ...newTab(), url, title: tabTitle(url) };
+      if (!commitWorkspace(workspace, { ...workspace, tabs: [...workspace.tabs, tab], active: tab.id })) return false;
+      providerFocus = { tabId: tab.id, keepShellFocus: false };
+      show();
+      return true;
     }
     case 'tab': {
       const tab = newTab();
@@ -563,6 +640,7 @@ function perform(name, arg) {
     case 'navigate': {
       const url = address(arg, state.searchEngine);
       if (!url) return false;
+      providerFocus = undefined;
       const contents = activeView(workspace).webContents;
       contents.loadURL(url).catch(() => {});
       if (!managing) contents.focus();
@@ -576,6 +654,7 @@ function perform(name, arg) {
       return true;
     }
     case 'reload': {
+      providerFocus = undefined;
       const tab = activeTab(workspace);
       const contents = activeView(workspace).webContents;
       if (tab.error) contents.loadURL(tab.url).catch(() => {});
@@ -586,6 +665,7 @@ function perform(name, arg) {
       const tab = activeTab(workspace);
       const contents = activeView(workspace).webContents;
       if (tab.loading) {
+        if (providerFocus?.tabId === tab.id) providerFocus = undefined;
         tab.loading = false;
         contents.stop();
         publish(false);
@@ -632,10 +712,14 @@ async function start() {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
+  win.webContents.on('before-mouse-event', (_event, mouse) => {
+    if (mouse.type === 'mouseDown') keepProviderShellFocus();
+  });
   bindShortcuts(win.webContents);
   ipcMain.handle('command', command);
   win.webContents.once('did-finish-load', () => show());
   win.loadFile(chromeFile);
+  win.on('blur', () => { providerFocus = undefined; });
   win.on('resize', layout);
   win.on('closed', () => {
     for (const owned of workspaceContents.values()) {

@@ -5,12 +5,14 @@
   "main": "src/main.cjs",
   "scripts": {
     "start": "electron .",
+    "phase03:auth": "electron scripts/phase03-auth.cjs",
     "phase00:auth": "electron scripts/phase00-auth.cjs",
     "test": "node --test tests/core.test.cjs tests/auth-launcher.test.cjs",
     "test:renderer": "node tests/renderer.cjs",
     "test:electron": "node tests/electron-smoke.cjs",
     "test:tabs": "node tests/electron-smoke.cjs --tabs",
-    "test:workspaces": "node tests/electron-smoke.cjs --workspaces"
+    "test:workspaces": "node tests/electron-smoke.cjs --workspaces",
+    "test:onboarding": "node tests/electron-smoke.cjs --onboarding"
   },
   "devDependencies": {
     "electron": "45.8.2"

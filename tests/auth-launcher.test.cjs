@@ -64,3 +64,22 @@ test('the manual sign-in launcher seeds an isolated profile once and respects th
   assert.equal(starts, 2);
   assert.equal(quits, 1);
 });
+
+test('Phase 03 uses a separate profile before starting the browser, without seeding provider tabs', () => {
+  const file = require.resolve('../scripts/phase03-auth.cjs');
+  const run = compileFunction(fs.readFileSync(file, 'utf8'), ['require', 'process']);
+  const root = path.resolve('phase03-fixture');
+  const profile = path.join(root, 'OMNID Phase 03');
+  const paths = {};
+  const app = { setPath(name, value) { paths[name] = value; } };
+  let starts = 0;
+  run(id => {
+    if (id === 'electron') return { app };
+    if (id === 'node:path') return path;
+    if (id === 'node:fs') return { mkdirSync: dir => assert.equal(dir, profile) };
+    assert.equal(id, '../src/main.cjs');
+    assert.deepEqual(paths, { userData: profile, sessionData: profile });
+    starts++;
+  }, { env: { LOCALAPPDATA: root } });
+  assert.equal(starts, 1);
+});

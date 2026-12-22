@@ -13,7 +13,15 @@ const searchEngines = new Map([
   ['duckduckgo', 'https://duckduckgo.com/?q='],
   ['bing', 'https://www.bing.com/search?q='],
 ]);
+const providerURLs = new Map([
+  ['google', 'https://accounts.google.com/'],
+  ['chatgpt', 'https://chatgpt.com/'],
+]);
 const sensitiveRoute = /(?:^|[^a-z0-9])(?:auth(?:entication|orize)?|oauth\d*|oidc|saml|sso|mfa|2fa|callback|redirect|invite|invitation|reset(?:password)?|password|recover(?:y)?|verify|verification|activate|activation|magic[-_]?link|sign[-_]?(?:in|up|on|out)|log[-_]?(?:in|out)|register|enroll(?:ment)?|token)(?=$|[^a-z0-9])/i;
+
+function providerURL(provider) {
+  return providerURLs.get(provider);
+}
 
 function pageURL(value) {
   if (value === blankURL) return blankURL;
@@ -195,6 +203,12 @@ function canRun(state, command, arg) {
   }
   const workspace = state.workspaces.find(workspace => workspace.id === state.active);
   if (!usableWorkspace(workspace)) return false;
+  if (command === 'openProvider') {
+    return Boolean(objectArg && Reflect.ownKeys(arg).length === 2
+      && Object.hasOwn(arg, 'workspaceId') && Object.hasOwn(arg, 'provider')
+      && typeof arg.workspaceId === 'string' && uuid.test(arg.workspaceId)
+      && workspace.id === arg.workspaceId && providerURL(arg.provider));
+  }
   if (noArgument.has(command)) return arg === undefined;
   if (command === 'navigate') return typeof arg === 'string' && arg.length < 8192;
   if (tabCommand.has(command)) return workspace.tabs.some(tab => tab.id === arg);
@@ -211,4 +225,5 @@ function canRun(state, command, arg) {
   return false;
 }
 
-module.exports = { address, canRun, newTab, newWorkspace, pageURL, pinnedCount, reopenURL, restore, snapshot, usableWorkspace };
+module.exports = { address, canRun, newTab, newWorkspace, pageURL, pinnedCount, providerURL, reopenURL,
+  restore, snapshot, usableWorkspace };

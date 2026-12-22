@@ -11,6 +11,15 @@
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="account" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+    <symbol id="google-mark" viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="#4285f4" d="M22.6 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.94a5.08 5.08 0 0 1-2.2 3.33v2.76h3.56c2.08-1.92 3.3-4.75 3.3-8.1Z"/>
+      <path fill="#34a853" d="M12 23c2.97 0 5.46-.98 7.28-2.65l-3.56-2.76A6.64 6.64 0 0 1 5.5 14.12H1.83v2.84A11 11 0 0 0 12 23Z"/>
+      <path fill="#fbbc05" d="M5.5 14.12a6.62 6.62 0 0 1 0-4.24V7.04H1.83a11 11 0 0 0 0 9.92Z"/>
+      <path fill="#ea4335" d="M12 5.35c1.62 0 3.06.55 4.2 1.65l3.15-3.15A10.55 10.55 0 0 0 12 1 11 11 0 0 0 1.83 7.04L5.5 9.88A6.6 6.6 0 0 1 12 5.35Z"/>
+    </symbol>
+    <symbol id="chat-mark" viewBox="0 0 24 24" fill="#54dfb8" aria-hidden="true"><path d="M22 11.5a10 10 0 0 1-13.8 9.25L2 22l1.3-6A10 10 0 1 1 22 11.5Z"/><path d="M8 12h.1m3.9 0h.1m3.9 0h.1" stroke="#132527" stroke-linecap="round" stroke-width="2.2"/></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
     <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></symbol>
     <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
@@ -49,6 +58,7 @@
         <button aria-label="Go" title="Go"><svg class="flip"><use href="#arrow"/></svg></button>
       </div>
       <button type="button" id="workspace-label" aria-haspopup="dialog"></button>
+      <button type="button" id="account-tools" title="Account setup" aria-label="Account setup" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#account"/></svg></button>
       <button type="button" id="tab-actions" aria-label="Tab options" title="Tab options"><svg><use href="#dots"/></svg></button>
     </form>
     <form id="workspace-form" hidden>
@@ -65,12 +75,7 @@
         <div id="date"></div>
         <form id="search-form" role="search">
           <label id="engine-picker" title="Change search engine">
-            <svg class="engine-logo" viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="#4285f4" d="M22.6 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.94a5.08 5.08 0 0 1-2.2 3.33v2.76h3.56c2.08-1.92 3.3-4.75 3.3-8.1Z"/>
-              <path fill="#34a853" d="M12 23c2.97 0 5.46-.98 7.28-2.65l-3.56-2.76A6.64 6.64 0 0 1 5.5 14.12H1.83v2.84A11 11 0 0 0 12 23Z"/>
-              <path fill="#fbbc05" d="M5.5 14.12a6.62 6.62 0 0 1 0-4.24V7.04H1.83a11 11 0 0 0 0 9.92Z"/>
-              <path fill="#ea4335" d="M12 5.35c1.62 0 3.06.55 4.2 1.65l3.15-3.15A10.55 10.55 0 0 0 12 1 11 11 0 0 0 1.83 7.04L5.5 9.88A6.6 6.6 0 0 1 12 5.35Z"/>
-            </svg>
+            <svg class="engine-logo" viewBox="0 0 24 24" aria-hidden="true"><use href="#google-mark"/></svg>
             <span id="engine-name" hidden></span><svg class="caret"><use href="#chevron"/></svg>
             <select id="engine" aria-label="Search engine">
               <option value="google">Google</option>
@@ -86,7 +91,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path stroke="#ea4335" stroke-width="4" d="m3 6 9 7 9-7"/><path stroke="#4285f4" d="M3 19V7" stroke-width="4"/><path stroke="#34a853" d="M21 19V7" stroke-width="4"/><path stroke="#bb2427" stroke-width="4" d="m3 6 2 1.5"/><path stroke="#fbbc04" stroke-width="4" d="m21 6-2 1.5"/></svg>
           </span>Gmail</button>
           <button data-url="https://chatgpt.com/"><span>
-            <svg viewBox="0 0 24 24" fill="#54dfb8" aria-hidden="true"><path d="M22 11.5a10 10 0 0 1-13.8 9.25L2 22l1.3-6A10 10 0 1 1 22 11.5Z"/><path d="M8 12h.1m3.9 0h.1m3.9 0h.1" stroke="#132527" stroke-linecap="round" stroke-width="2.2"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chat-mark"/></svg>
           </span>ChatGPT</button>
           <button data-url="https://www.youtube.com/"><span>
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="0" y="4" width="24" height="16" rx="5" fill="#ff2341"/><path fill="white" d="M10 8v8l7-4Z"/></svg>
@@ -99,6 +104,10 @@
           </span>GitHub</button>
         </nav>
       </div>
+      <button id="account-entry" aria-haspopup="dialog">
+        <svg aria-hidden="true"><use href="#account"/></svg>Account setup
+        <span id="account-name"></span><svg aria-hidden="true"><use href="#chevron"/></svg>
+      </button>
       <button id="help" title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><svg><use href="#keyboard"/></svg></button>
     </section>
     <section id="failure" hidden role="alert">
@@ -139,23 +148,54 @@
       <div class="detail-heading">
         <span id="manager-badge" aria-hidden="true"></span>
         <div><h2 id="manager-title"></h2><div id="manager-summary"></div></div>
+        <button id="setup-toggle" type="button">Account setup</button>
         <button id="manager-close" aria-label="Close workspace manager" title="Close (Esc)"><svg><use href="#cross"/></svg></button>
       </div>
       <div class="detail-scroll">
         <form id="workspace-details">
-          <label for="edit-name">Workspace name</label>
-          <input id="edit-name" maxlength="40" autocomplete="off" required>
-          <fieldset id="colors"><legend>Workspace color</legend></fieldset>
-          <label for="edit-label">Account label <span>Optional</span></label>
-          <input id="edit-label" maxlength="80" aria-describedby="label-hint" autocomplete="off" spellcheck="false" placeholder="e.g. Studio account">
-          <p id="label-hint">Saved as plain text on this device. This label doesn't verify your Google account.</p>
-          <div class="detail-actions">
-            <button id="save-workspace" class="primary">Save changes</button>
-            <button id="switch-workspace" type="button">Switch to workspace</button>
+          <div id="workspace-fields">
+            <label for="edit-name">Workspace name</label>
+            <input id="edit-name" maxlength="40" autocomplete="off" required>
+            <fieldset id="colors"><legend>Workspace color</legend></fieldset>
           </div>
+          <section class="setup-step" id="google-step" hidden>
+            <div class="step-number">1</div>
+            <div>
+              <h3>Sign in to Google</h3>
+              <p>Use Google’s page for your password and verification. Return here with the account button in the toolbar.</p>
+            </div>
+            <button type="button" id="open-google" aria-label="Open Google sign-in in a new tab">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#google-mark"/></svg>
+              Google<svg aria-hidden="true"><use href="#external"/></svg>
+            </button>
+          </section>
+          <div id="account-label-row">
+            <div class="step-number" id="label-step" hidden>2</div>
+            <div>
+              <label for="edit-label">Account label <span>Optional</span></label>
+              <input id="edit-label" maxlength="80" aria-describedby="label-hint" autocomplete="off" spellcheck="false" placeholder="e.g. Studio account">
+              <p id="label-hint">Saved as plain text on this device. This label doesn't verify your Google account.</p>
+              <div class="detail-actions">
+                <button id="save-workspace" class="primary">Save changes</button>
+                <button id="switch-workspace" type="button">Switch to workspace</button>
+              </div>
+            </div>
+          </div>
+          <section class="setup-step" id="chatgpt-step" hidden>
+            <div class="step-number">3</div>
+            <div>
+              <h3>Open ChatGPT</h3>
+              <p>Choose <strong>Continue with Google</strong> on ChatGPT and check which account appears.</p>
+            </div>
+            <button type="button" id="open-chatgpt" aria-label="Open ChatGPT in a new tab">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chat-mark"/></svg>
+              ChatGPT<svg aria-hidden="true"><use href="#external"/></svg>
+            </button>
+          </section>
         </form>
         <p id="manager-message" role="status" aria-live="polite"></p>
       </div>
+      <p id="setup-note" hidden>Only sign in on the official sites. If a provider refuses, stop setup. Signing out happens on each site.</p>
       <div class="lifecycle">
         <p id="lifecycle-info"></p>
         <button id="archive-workspace">Archive</button>
