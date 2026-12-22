@@ -2,6 +2,8 @@
 
 Run `npm.cmd start` from the project directory to open OMNID on Windows. A fresh profile starts with **Personal** and **Work**. Each workspace has its own tabs, cookies and site storage.
 
+[Phase 07](docs/phase-07.md) adds a **Resource monitor**. Press **Shift+Esc** or choose the pulse icon in the sidebar. See CPU and memory use, then choose **Suspend** on an eligible background tab to release its page. Save edits first. Selecting the tab again reloads the site in the same workspace.
+
 [Phase 06](docs/phase-06.md) adds **Settings**. Press **Ctrl+,** or choose the gear in the sidebar to preview themes, accents and tab spacing. On a new tab, choose **Customize** to change the wallpaper, clock and quick links. Save changes to apply them across workspaces in this profile. **Esc** discards the preview.
 
 [Phase 05](docs/phase-05.md) adds a separate library for each workspace. Choose the books icon near the bottom of the sidebar, or use **Ctrl+H** for history, **Ctrl+Shift+O** for bookmarks and **Ctrl+J** for downloads. Press **Ctrl+D** to save the current page. Choose the site icon in the address bar to manage permissions.
@@ -55,6 +57,8 @@ Use Node.js 24 from the project directory. For a fresh checkout, run `npm.cmd ci
 | `npm.cmd run test:recovery` | Legacy migration, forced exit during a transaction, window and tab recovery, renderer crashes and newer schema refusal |
 | `npm.cmd run test:library` | Two workspaces, two loopback sites, permission grant and reset, bookmarks, history, downloads and restart |
 | `npm.cmd run test:appearance` | Settings from a live tab, keyboard focus, cancel, locked saves and retry, restart, privacy links and reset |
+| `npm.cmd run test:resources` | Resource monitor, consent, page veto, media and download protection, suspension, reload and restart |
+| `npm.cmd run benchmark` | [Local performance measurements](docs/phase-07.md#measurements) with up to 50 loopback tabs and a fresh profile |
 
 Each Electron suite uses a loopback site and a disposable profile. The suites require the installed Electron module or an absolute path in `ELECTRON_EXE`. The tabs test deliberately interrupts a local response to exercise the error screen.
 

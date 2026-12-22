@@ -5,6 +5,7 @@ const { test } = require('node:test');
 const { compileFunction } = require('node:vm');
 const { defaultAppearance } = require('../src/appearance.cjs');
 const { address, canRun, newTab, newWorkspace, pageURL, restore, snapshot } = require('../src/core.cjs');
+const { createResourceSampler } = require('../src/resources.cjs');
 
 test('empty and unsupported addresses cause no navigation or search', () => {
   for (const input of [
@@ -165,7 +166,7 @@ test('restore falls back to the saved origin for legacy, unavailable or malforme
 
 async function startWithState(raw, {
   confirm, clearData, beforeCommit, beforeWindowCommit, unclean = false, windowState, locked = false, alreadyOwnsLock = false,
-  appearance = defaultAppearance, beforeAppearanceCommit,
+  appearance = defaultAppearance, beforeAppearanceCommit, getAppMetrics = () => [], saveDownload, permission,
 } = {}) {
   const app = new EventEmitter();
   let quit = false;
@@ -174,6 +175,7 @@ async function startWithState(raw, {
   let focusedContents;
   let command;
   const writes = [];
+  const visits = [];
   const visible = new Set();
   const tabViews = [];
   let menu;
@@ -204,8 +206,15 @@ async function startWithState(raw, {
     }
     stop() { this.stopped = true; }
     isDestroyed() { return Boolean(this.destroyed); }
-    close() {
+    isCrashed() { return Boolean(this.crashed); }
+    isLoading() { return Boolean(this.loading); }
+    isCurrentlyAudible() { return Boolean(this.audible); }
+    isBeingCaptured() { return Boolean(this.captured); }
+    getOSProcessId() { return this.pid ?? 0; }
+    close(options) {
       if (this.destroyed) return;
+      this.closeOptions = options;
+      if (options?.waitForBeforeUnload && this.beforeUnload) return this.beforeUnload();
       this.destroyed = true;
       this.emit('destroyed');
     }
@@ -245,6 +254,7 @@ async function startWithState(raw, {
   }
   class TabView {
     constructor({ webPreferences }) {
+      this.webPreferences = webPreferences;
       this.webContents = new Contents();
       this.webContents.session = webPreferences.session;
       tabViews.push(this);
@@ -254,6 +264,7 @@ async function startWithState(raw, {
     getVisible() { return this.visible; }
   }
   app.getPath = () => __dirname;
+  app.getAppMetrics = getAppMetrics;
   app.whenReady = () => Promise.resolve();
   app.quit = () => { quit = true; };
   app.hasSingleInstanceLock = () => alreadyOwnsLock;
@@ -273,13 +284,14 @@ async function startWithState(raw, {
     dialog: {
       showErrorBox: (...message) => errors.push(message.join(' ')),
       showMessageBox: confirm,
+      showSaveDialogSync: saveDownload,
     },
     ipcMain: { handle: (_channel, handler) => { command = handler; } },
     session: {
       fromPartition(id) {
         if (!partitions.has(id)) {
           partitions.set(id, Object.assign(new EventEmitter(), {
-            setPermissionRequestHandler() {},
+            setPermissionRequestHandler(handler) { this.requestPermission = handler; },
             setPermissionCheckHandler() {},
             setDevicePermissionHandler() {},
             setDisplayMediaRequestHandler() {},
@@ -304,7 +316,7 @@ async function startWithState(raw, {
           beforeAppearanceCommit?.(next);
           appearance = structuredClone(next);
         },
-        library: { visit() {} },
+        library: { visit: (...entry) => visits.push(entry), download: () => true, permission },
         save(next) {
           const pending = snapshot(next, protector);
           writes.push(pending);
@@ -324,9 +336,335 @@ async function startWithState(raw, {
   const fromMain = require('node:module').createRequire(file);
   load(name => ({ electron, './storage.cjs': storage })[name] ?? fromMain(name), require('node:path').dirname(file));
   await new Promise(resolve => setImmediate(resolve));
-  return { app, lifecycle, win, quit, error: errors.at(-1), errors, visible, tabViews, writes, command, partitions, cleanup, lockRequests,
+  return { app, lifecycle, win, quit, error: errors.at(-1), errors, visible, tabViews, visits, writes, command, partitions, cleanup, lockRequests,
     getMenu: () => menu, getSavedRaw: () => savedRaw };
 }
+
+function commitPage(page, url) {
+  page.url = url;
+  page.emit('did-navigate', {}, url);
+  page.emit('did-stop-loading');
+}
+
+async function suspensionFixture(options) {
+  const state = exampleState();
+  const [other, workspace] = state.workspaces;
+  const browser = await startWithState(JSON.stringify(state), options);
+  const { win, tabViews, command } = browser;
+  const sender = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
+  const run = (name, arg) => command(sender, name, arg);
+  const page = tabViews[0].webContents;
+  const url = 'https://example.test/docs';
+  run('navigate', url);
+  commitPage(page, url);
+  assert.equal(run('tab'), true);
+  commitPage(tabViews[1].webContents, 'about:blank');
+  const scope = { workspaceId: workspace.id, tabId: workspace.active };
+  return { ...browser, run, page, url, scope, other,
+    suspend: () => run('suspendTab', scope), resources: () => run('resources', { workspaceId: scope.workspaceId }) };
+}
+
+test('suspension asks for consent before closing an inactive committed page', async () => {
+  const warnings = [];
+  const browser = await suspensionFixture({
+    confirm: async (_win, options) => {
+      warnings.push(options);
+      return { response: 0 };
+    },
+  });
+  assert.equal(await browser.suspend(), false);
+  assert.equal(warnings.length, 1);
+  assert.deepEqual(warnings[0].buttons, ['Cancel', 'Suspend']);
+  assert.equal(warnings[0].defaultId, 0);
+  assert.equal(warnings[0].cancelId, 0);
+  assert.ok(warnings[0].message.includes(new URL(browser.url).host));
+  assert.equal(warnings[0].message.includes(browser.url), false);
+  assert.match(warnings[0].detail, /unsaved work.*back\/forward.*GET/i);
+  assert.equal(browser.page.isDestroyed(), false);
+});
+
+test('suspension waits for destruction and resumes with a fresh history in the same partition', async () => {
+  const { run, page, suspend, resources, tabViews, scope, url, visits, getSavedRaw } = await suspensionFixture({
+    confirm: async () => ({ response: 1 }),
+  });
+  const finishClose = Promise.withResolvers();
+  page.beforeUnload = () => finishClose.resolve();
+  const suspended = suspend();
+  await finishClose.promise;
+  assert.deepEqual(page.closeOptions, { waitForBeforeUnload: true });
+  assert.equal(resources().tabs[0].status, 'inactive');
+  assert.equal(resources().tabs[0].reason, 'Suspension in progress');
+  assert.equal(tabViews[1].webContents.isDestroyed(), false);
+  page.close();
+  assert.equal(await suspended, true);
+  assert.deepEqual(resources().tabs[0], {
+    id: scope.tabId, status: 'suspended', reason: 'Select to reload', cpu: null, memory: null, shared: false,
+  });
+  assert.equal(tabViews.length, 2);
+  run('searchEngine', 'bing');
+  assert.equal(getSavedRaw().includes('suspended'), false);
+  assert.equal(run('select', scope.tabId), true);
+  assert.equal(tabViews.length, 3);
+  const resumed = tabViews[2].webContents;
+  assert.equal(tabViews[2].webPreferences.backgroundThrottling, true);
+  assert.equal(resumed.session, page.session);
+  assert.deepEqual(resumed.requests, [url]);
+  assert.equal(resources().tabs[0].status, 'loading');
+  commitPage(resumed, url);
+  assert.equal(resources().tabs[0].status, 'active');
+  const tab = run('get').workspaces[1].tabs[0];
+  assert.equal(tab.suspended, undefined);
+  assert.equal(tab.canGoBack, false);
+  assert.equal(tab.canGoForward, false);
+  assert.deepEqual(visits, [[scope.workspaceId, url]]);
+});
+
+test('suspension respects a beforeunload veto and retains the original view', async () => {
+  const { page, suspend, run, scope, resources, tabViews, visible } = await suspensionFixture({
+    confirm: async () => ({ response: 1 }),
+  });
+  const closing = Promise.withResolvers();
+  page.beforeUnload = () => closing.resolve();
+  const oldListeners = page.listenerCount('destroyed');
+  const pending = suspend();
+  await closing.promise;
+  assert.equal(run('select', scope.tabId), true);
+  assert.equal(visible.size, 0);
+  page.emit('will-prevent-unload', { preventDefault: assert.fail });
+  assert.equal(await pending, false);
+  assert.equal(page.isDestroyed(), false);
+  assert.equal(page.listenerCount('will-prevent-unload'), 0);
+  assert.equal(page.listenerCount('destroyed'), oldListeners);
+  assert.equal(resources().tabs[0].status, 'active');
+  assert.equal(visible.has(tabViews[0]), true);
+  assert.equal(tabViews.length, 2);
+});
+
+test('suspension rejects duplicate prompts and stale consent', async t => {
+  const cases = {
+    'same URL navigation': ({ page, url }) => {
+      page.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: false });
+      commitPage(page, url);
+    },
+    'same document history navigation': ({ page, url }) => page.emit('did-navigate-in-page', {}, url, true),
+    'selected target': ({ run, scope }) => run('select', scope.tabId),
+    'workspace switch': ({ run, other }) => run('workspace', other.id),
+    'media started while warning is open': ({ page }) => page.emit('media-started-playing'),
+    'renderer crash': ({ page }) => page.emit('render-process-gone', {}, { reason: 'crashed' }),
+  };
+  for (const [name, invalidate] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      const warning = Promise.withResolvers();
+      let prompts = 0;
+      const browser = await suspensionFixture({ confirm: () => { prompts++; return warning.promise; } });
+      const suspension = browser.suspend();
+      assert.equal(await browser.suspend(), false);
+      assert.equal(prompts, 1);
+      invalidate(browser);
+      warning.resolve({ response: 1 });
+      assert.equal(await suspension, false);
+      assert.equal(browser.page.closeOptions, undefined);
+      if (name !== 'renderer crash') assert.equal(browser.page.isDestroyed(), false);
+    });
+  }
+});
+
+test('resource commands enforce shell and workspace scope and Shift+Esc obeys shortcut guards', async () => {
+  const { run, win, command, other, scope, page, tabViews } = await suspensionFixture({ confirm: assert.fail });
+  const current = { workspaceId: scope.workspaceId };
+  assert.throws(() => command({ sender: page, senderFrame: win.webContents.mainFrame }, 'resources', current), /Unauthorized/);
+  assert.throws(() => command({ sender: win.webContents, senderFrame: { ...win.webContents.mainFrame } },
+    'suspendTab', scope), /Unauthorized/);
+  assert.equal(run('resources', { workspaceId: other.id }), false);
+  assert.equal(run('resources', { ...current, tabId: scope.tabId }), false);
+  assert.equal(run('suspendTab', { ...scope, tabId: other.active }), false);
+  assert.equal(run('suspendTab', { ...scope, workspaceId: other.id }), false);
+  assert.equal(run('suspendTab', { ...scope, unused: true }), false);
+  assert.equal(run('suspendTab', { ...scope, tabId: run('get').workspaces[1].active }), false);
+  let events = 0;
+  win.webContents.on('resources-open', () => { events++; });
+  const input = { key: 'Escape', type: 'keyDown', shift: true };
+  const event = { preventDefault() {} };
+  page.emit('before-input-event', event, input);
+  tabViews[1].webContents.emit('before-input-event', event, input);
+  win.webContents.emit('before-input-event', event, { ...input, isAutoRepeat: true });
+  win.webContents.emit('before-input-event', event, { ...input, meta: true });
+  run('manage', true);
+  win.webContents.emit('before-input-event', event, input);
+  assert.equal(events, 1);
+});
+
+test('active downloads, playback, capture and child popups block suspension', async () => {
+  const { page, resources, suspend } = await suspensionFixture({
+    confirm: assert.fail, saveDownload: () => require('node:path').resolve('fixture.txt'),
+  });
+  const item = Object.assign(new EventEmitter(), {
+    getURL: () => 'https://example.test/file', getFilename: () => 'fixture.txt', setSavePath() {},
+  });
+  page.session.emit('will-download', { preventDefault: assert.fail }, item, page);
+  assert.match(resources().tabs[0].reason, /download/i);
+  assert.equal(await suspend(), false);
+  item.emit('done', {}, 'completed');
+
+  page.emit('media-started-playing');
+  page.emit('media-started-playing');
+  page.emit('media-paused');
+  assert.equal(resources().tabs[0].reason, 'Playing media');
+  assert.equal(await suspend(), false);
+  page.emit('media-paused');
+  page.audible = true;
+  assert.equal(await suspend(), false);
+  page.audible = false;
+  page.captured = true;
+  assert.match(resources().tabs[0].reason, /captured/i);
+  assert.equal(await suspend(), false);
+  page.captured = false;
+  const popup = deliverPopup(page);
+  assert.match(resources().tabs[0].reason, /popup/i);
+  assert.equal(await suspend(), false);
+  popup.webContents.close();
+  assert.equal(resources().tabs[0].reason, null);
+});
+
+test('granted silent media requests protect the document until a main frame commit', async t => {
+  for (const [mediaType, key] of [['audio', 'microphone'], ['video', 'camera']]) {
+    await t.test(key, async () => {
+      let allow = false;
+      const { page, resources, run, scope, suspend, url } = await suspensionFixture({
+        confirm: assert.fail,
+        permission: (owner, site, name) => allow && owner === scope.workspaceId && site === new URL(url).origin
+          && name === key ? 'allow' : undefined,
+      });
+      page.mainFrame = { origin: new URL(url).origin };
+      const otherTab = run('get').workspaces[1].active;
+      function request(expected) {
+        assert.equal(run('select', scope.tabId), true);
+        let result;
+        page.session.requestPermission(page, 'media', granted => { result = granted; }, {
+          requestingUrl: page.getURL(), isMainFrame: true, mediaTypes: [mediaType],
+        });
+        assert.equal(result, expected);
+        assert.equal(run('select', otherTab), true);
+      }
+      const reason = () => resources().tabs[0].reason;
+      request(false);
+      assert.equal(reason(), null);
+      allow = true;
+      request(true);
+      assert.match(reason(), /microphone\/camera access/i);
+      assert.equal(await suspend(), false);
+
+      const inPage = url + '/same-document';
+      page.url = inPage;
+      page.emit('did-navigate-in-page', {}, inPage, true);
+      assert.match(reason(), /microphone\/camera access/i);
+      const provisional = url + '/aborted';
+      page.emit('did-start-navigation', { url: provisional, isMainFrame: true, isSameDocument: false });
+      page.emit('did-fail-load', {}, -3, 'ERR_ABORTED', provisional, true);
+      page.emit('did-stop-loading');
+      assert.match(reason(), /microphone\/camera access/i);
+      assert.equal(await suspend(), false);
+
+      commitPage(page, inPage);
+      assert.equal(reason(), null);
+    });
+  }
+});
+
+test('resources explain why lazy, pinned, loading, mismatched and unsafe tabs cannot suspend', async () => {
+  const state = exampleState();
+  const workspace = state.workspaces[1];
+  const lazy = { ...newTab(), url: 'https://lazy.example.test/' };
+  workspace.tabs.push(lazy);
+  const { command, win, tabViews } = await startWithState(JSON.stringify(state), { confirm: assert.fail });
+  const sender = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
+  const run = (name, arg) => command(sender, name, arg);
+  const scope = { workspaceId: workspace.id };
+  const tabId = workspace.active;
+  const rows = () => run('resources', scope).tabs;
+  assert.equal(rows()[1].status, 'unloaded');
+  assert.equal(await run('suspendTab', { ...scope, tabId: lazy.id }), false);
+  const page = tabViews[0].webContents;
+  const sensitive = 'https://example.test/?token=fixture';
+  run('navigate', sensitive);
+  run('tab');
+  const suspend = () => run('suspendTab', { ...scope, tabId });
+  assert.equal(rows()[0].status, 'loading');
+  assert.equal(await suspend(), false);
+  commitPage(page, sensitive);
+  assert.match(rows()[0].reason, /safely reopened/i);
+  assert.equal(await suspend(), false);
+  page.url = 'https://example.test/';
+  assert.match(rows()[0].reason, /address is changing/i);
+  assert.equal(await suspend(), false);
+  commitPage(page, page.url);
+  assert.equal(run('pin', tabId), true);
+  assert.equal(rows()[0].reason, 'Pinned tab');
+  assert.equal(await suspend(), false);
+  page.emit('render-process-gone', {}, { reason: 'crashed' });
+  assert.equal(rows()[0].status, 'error');
+  assert.equal(await suspend(), false);
+});
+
+test('resources include only current workspace tabs and indicate shared or missing renderer metrics', async () => {
+  let calls = 0;
+  const metric = (pid, workingSetSize) => ({ pid, cpu: { percentCPUUsage: 12 }, memory: { workingSetSize } });
+  const { page, tabViews, other, run, resources, scope } = await suspensionFixture({
+    getAppMetrics: () => { calls++; return [metric(2100, 1024), metric(2200, 2048)]; },
+  });
+  assert.equal(calls, 0);
+  page.pid = tabViews[1].webContents.pid = 2100;
+  const result = resources();
+  assert.deepEqual({ cpu: result.cpu, memory: result.memory, processes: result.processes }, { cpu: null, memory: 3, processes: 2 });
+  assert.deepEqual(result.tabs[0], { id: scope.tabId, status: 'inactive', reason: null, cpu: null, memory: 1, shared: true });
+  assert.equal(result.tabs[1].status, 'blank');
+  assert.equal(result.tabs[1].shared, true);
+  assert.equal(run('workspace', other.id), true);
+  assert.equal(resources(), false);
+  commitPage(tabViews[2].webContents, 'about:blank');
+  const scoped = run('resources', { workspaceId: other.id });
+  assert.deepEqual(scoped.tabs, [{ id: other.active, status: 'blank', reason: 'Blank tab', cpu: null, memory: null, shared: false }]);
+  assert.equal(calls, 1);
+});
+
+test('sampler caches bursts and primes CPU after idle, missing readings and PID reuse', () => {
+  let time = 0;
+  let calls = 0;
+  let creationTime = 2;
+  let missing = false;
+  const sample = createResourceSampler(() => {
+    calls++;
+    if (missing) return [];
+    return [
+      { pid: 8, creationTime: 1, cpu: { percentCPUUsage: 4 }, memory: { workingSetSize: 512 } },
+      { pid: 9, creationTime, cpu: { percentCPUUsage: 12 }, memory: { workingSetSize: 2048 } },
+    ];
+  }, () => time);
+  const first = sample();
+  assert.equal(first.cpu, null);
+  assert.equal(first.process(9).cpu, null);
+  assert.equal(first.memory, 2.5);
+  time = 200;
+  assert.equal(sample(), first);
+  assert.equal(calls, 1);
+  time = 2000;
+  assert.equal(sample().cpu, 16);
+  creationTime++;
+  time = 4000;
+  assert.equal(sample().process(9).cpu, null);
+  assert.equal(sample().process(8).cpu, 4);
+  time = 14000;
+  assert.equal(sample().cpu, null);
+  time = 16000;
+  assert.equal(sample().cpu, 16);
+  missing = true;
+  time = 18000;
+  assert.equal(sample().processes, 0);
+  assert.equal(sample().memory, null);
+  missing = false;
+  time = 20000;
+  assert.equal(sample().cpu, null);
+});
 
 function deliverPopup(opener, { url = 'about:blank', committedURL = '', frameOrigin, partition = opener.session } = {}) {
   const options = opener.open({ url }).overrideBrowserWindowOptions;

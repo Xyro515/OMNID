@@ -65,13 +65,13 @@ function fixture(options = {}) {
     setDevicePermissionHandler(fn) { this.device = fn; },
     setDisplayMediaRequestHandler(fn) { this.display = fn; },
   });
-  current = { getURL: () => origin + '/page', mainFrame: { origin }, session };
+  current = Object.assign(new EventEmitter(), { getURL: () => origin + '/page', mainFrame: { origin }, session });
   services.install(session, a);
   return { a, b, page: current, session, origin, services, grants, downloads };
 }
 
 test('permission grants require the same top frame, origin and active owner on check and request', () => {
-  const { a, page, session, origin, grants } = fixture();
+  const { a, page, session, origin, grants, services } = fixture();
   const details = { requestingUrl: page.getURL(), isMainFrame: true, mediaTypes: ['audio', 'video'] };
   function request(name, extra = {}, contents = page) {
     let granted;
@@ -91,7 +91,12 @@ test('permission grants require the same top frame, origin and active owner on c
   assert.equal(session.check(page, 'media', origin, { ...details, mediaType: 'video' }), true);
   assert.equal(session.check(page, 'media', origin, { ...details, mediaType: 'audio' }), false);
   grants.add('microphone');
+  assert.equal(request('media', { isMainFrame: false }), false);
+  assert.equal(services.hasMediaAccess(page), false);
   assert.equal(request('media'), true);
+  assert.equal(services.hasMediaAccess(page), true);
+  page.emit('did-fail-provisional-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', origin + '/failed', true);
+  assert.equal(services.hasMediaAccess(page), true);
   assert.equal(request('media', { mediaTypes: ['unknown'] }), false);
   assert.equal(request('display-capture'), false);
   assert.equal(session.device(), false);
@@ -103,6 +108,9 @@ test('permission grants require the same top frame, origin and active owner on c
   assert.equal(session.check(page, 'geolocation', origin, { ...details, isMainFrame: false, embeddingOrigin: origin }), false);
   a.archived = true;
   assert.equal(request('geolocation'), false);
+  page.emit('destroyed');
+  assert.equal(services.hasMediaAccess(page), false);
+  assert.equal(page.listenerCount('did-navigate'), 0);
 });
 
 test('downloads retain their owner and accept cancellation only for that owner', () => {

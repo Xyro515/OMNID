@@ -16,6 +16,8 @@ async function run() {
   const recovery = process.argv.includes('--recovery')
   const library = process.argv.includes('--library')
   const appearance = process.argv.includes('--appearance')
+  const benchmark = process.argv.includes('--benchmark')
+  const resources = process.argv.includes('--resources')
   let offline = true
   const server = http.createServer((req, res) => {
     if (workspaces && req.url === '/moved' && !req.headers.referer) {
@@ -27,7 +29,7 @@ async function run() {
       return
     }
     if (req.url === '/slow') return
-    if (library && ['/file', '/cancel', '/transfer'].includes(req.url)) {
+    if ((library || resources) && ['/file', '/cancel', '/transfer'].includes(req.url)) {
       res.writeHead(200, {
         'Content-Disposition': 'attachment; filename="local.txt"',
         'Content-Type': 'application/octet-stream',
@@ -57,7 +59,9 @@ async function run() {
       server.listen(0, '127.0.0.1', resolve)
     })
     const origin = 'http://127.0.0.1:' + server.address().port
-    const [driver, ...steps] = appearance ? ['phase06-driver.cjs', 'customize', 'restore-appearance']
+    const [driver, ...steps] = benchmark ? ['benchmark-driver.cjs', 'measure', 'lazy-restore']
+      : resources ? ['phase07-driver.cjs', 'resources', 'restore-resources']
+      : appearance ? ['phase06-driver.cjs', 'customize', 'restore-appearance']
       : library ? ['phase05-driver.cjs', 'collect', 'reopen']
       : recovery ? ['phase04-driver.cjs', 'interrupt', 'recover', 'clean', 'unsupported']
       : onboarding ? ['phase03-driver.cjs', 'setup', 'resume']
@@ -66,9 +70,9 @@ async function run() {
     for (const step of steps) {
       const child = spawn(electron, [
         '--user-data-dir=' + profile, '--disable-background-networking',
-        path.join(__dirname, driver), '--', origin, step, profile
+        path.join(__dirname, driver), '--', ...(benchmark ? [String(Date.now())] : []), origin, step, profile
       ], { windowsHide: true, stdio: 'inherit' })
-      const timer = setTimeout(() => child.kill(), 45000)
+      const timer = setTimeout(() => child.kill(), benchmark ? 150000 : 45000)
       let interrupted = false
       // Only terminate this disposable instance, after the driver has dirtied an open transaction.
       const interrupt = step === 'interrupt' && setInterval(() => {

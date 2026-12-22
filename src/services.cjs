@@ -30,6 +30,7 @@ function downloadOrigin(item, contents) {
 function createServices({ library, currentPage, owns, chooseFile, changed, failed }) {
   const live = new Map();
   const pending = new Map();
+  const mediaDocuments = new WeakSet();
 
   function install(partition, workspace) {
     const owner = workspace.id;
@@ -57,8 +58,21 @@ function createServices({ library, currentPage, owns, chooseFile, changed, faile
 
     partition.setPermissionCheckHandler((contents, permission, origin, details) =>
       permitted(contents, permission, origin, details, true));
-    partition.setPermissionRequestHandler((contents, permission, callback, details) =>
-      callback(permitted(contents, permission, details?.requestingUrl, details, false)));
+    partition.setPermissionRequestHandler((contents, permission, callback, details) => {
+      const allowed = permitted(contents, permission, details?.requestingUrl, details, false);
+      if (allowed && permission === 'media' && !mediaDocuments.has(contents)) {
+        mediaDocuments.add(contents);
+        // Keep protection through in-page navigation and uncommitted loads.
+        const clear = () => {
+          mediaDocuments.delete(contents);
+          contents.removeListener('did-navigate', clear);
+          contents.removeListener('destroyed', clear);
+        };
+        contents.prependOnceListener('did-navigate', clear);
+        contents.once('destroyed', clear);
+      }
+      callback(allowed);
+    });
     partition.setDevicePermissionHandler(() => false);
     partition.setDisplayMediaRequestHandler((_request, callback) => callback({}));
 
@@ -113,6 +127,9 @@ function createServices({ library, currentPage, owns, chooseFile, changed, faile
 
   return {
     install,
+    hasMediaAccess(contents) {
+      return mediaDocuments.has(contents);
+    },
     flushDownloads(owner) {
       for (const [id, entry] of pending) {
         if (owner && entry.owner !== owner) continue;

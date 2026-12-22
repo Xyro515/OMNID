@@ -221,6 +221,11 @@ function canRun(state, command, arg) {
   }
   const validId = id => typeof id === 'string' && uuid.test(id);
   switch (command) {
+    case 'resources':
+      return scoped();
+    case 'suspendTab':
+      return scoped('tabId') && validId(arg.tabId) && arg.tabId !== workspace.active
+        && workspace.tabs.some(tab => tab.id === arg.tabId);
     case 'library':
       return (scoped('section', 'offset') || (scoped('section', 'offset', 'filter')
         && ['history', 'bookmarks'].includes(arg.section) && typeof arg.filter === 'string'

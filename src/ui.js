@@ -156,9 +156,9 @@ function renderTabs(changed) {
     choice.tabIndex = selected ? 0 : -1;
     choice.setAttribute('aria-selected', String(selected));
     const title = tab.url === 'about:blank' ? 'New tab' : tab.title || tab.url;
-    const mark = tab.pinned ? 'pin' : tab.error ? 'warning' : tab.url === 'about:blank' ? 'brand' : 'globe';
+    const mark = tab.suspended ? 'moon' : tab.pinned ? 'pin' : tab.error ? 'warning' : tab.url === 'about:blank' ? 'brand' : 'globe';
     const action = recoveryMessages[tab.error]?.action;
-    const label = (tab.pinned ? 'Pinned · ' : '') + title + (action ? ' · ' + action : '');
+    const label = (tab.suspended ? 'Suspended · ' : '') + (tab.pinned ? 'Pinned · ' : '') + title + (action ? ' · ' + action : '');
     if (!choice.firstChild || choice.title !== label || choice.dataset.mark !== mark) {
       choice.title = label;
       choice.setAttribute('aria-label', label);
@@ -304,6 +304,7 @@ async function navigate(input) {
 createWorkspaceManager(call);
 const openLibrary = createLibraryDialog(call);
 const renderAppearance = createSettings(call, openLibrary);
+createResourceMonitor(call);
 $('about-version').textContent = 'Desktop edition · Chromium ' + window.browser.engineVersion;
 window.browser.subscribe(render);
 window.browser.onFocusAddress(focusAddress);

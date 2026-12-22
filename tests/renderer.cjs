@@ -45,6 +45,23 @@ function fixture(forceReducedMotion) {
   let allowLaunch = false
   let canSave = true
   let libraryRead
+  let metricsFail = false
+  let metricsReply
+  let sampled = 0
+  let suspension
+  let monitorTick
+  const monitorTimers = new Set()
+  const schedule = window.setTimeout
+  const cancel = window.clearTimeout
+  window.setTimeout = (fn, delay, ...args) => {
+    const timer = schedule(fn, delay, ...args)
+    if (delay === 2000) {
+      monitorTimers.add(timer)
+      monitorTick = () => { window.clearTimeout(timer); return fn(...args) }
+    }
+    return timer
+  }
+  window.clearTimeout = timer => { monitorTimers.delete(timer); cancel(timer) }
   function holdLibraryRead() {
     const read = {}
     read.promise = new Promise((resolve, reject) => Object.assign(read, { resolve, reject }))
@@ -55,6 +72,28 @@ function fixture(forceReducedMotion) {
     command: async (cmd, arg) => {
       if (cmd === 'get') return state
       commands.push([cmd, arg])
+      if (cmd === 'resources') {
+        if (metricsReply) {
+          const reply = metricsReply
+          metricsReply = undefined
+          return reply
+        }
+        if (metricsFail || arg.workspaceId !== state.active) throw Error('fixture error')
+        return {
+          cpu: sampled++ ? 1.5 : null, memory: 305.7, processes: 7,
+          tabs: state.workspaces[0].tabs.map((t, i) => ({
+            id: t.id, status: !i ? 'active' : t.suspended ? 'suspended' : 'inactive',
+            memory: 55, cpu: 0, reason: i === 2 ? 'Playing media' : null, shared: i === 2
+          }))
+        }
+      }
+      if (cmd === 'suspendTab') {
+        if (arg.workspaceId !== 'a' || arg.tabId !== 'sleep') return false
+        if (suspension) return suspension.promise
+        state.workspaces[0].tabs[1].suspended = true
+        window.publish(state)
+        return true
+      }
       if (cmd === 'setAppearance') {
         if (!canSave) return false
         state.appearance = { ...arg }
@@ -86,6 +125,7 @@ function fixture(forceReducedMotion) {
     onFocusAddress: callback => { window.focusAddressBar = callback },
     onLibrary: callback => { window.openLibrary = callback },
     onSettings: callback => { window.showSettings = callback },
+    onResources: callback => { window.showResources = callback },
     engineVersion: 'fixture',
     onDownloads: () => {}
   }
@@ -103,6 +143,81 @@ function fixture(forceReducedMotion) {
     const issued = (cmd, value) => check(commands.some(([c, v]) => c === cmd && v === value), cmd)
     try {
       check(find('#tabs').textContent.includes(tab.title) && !find('#tabs i'), 'title was not literal')
+      check(find('#resources-btn')?.offsetWidth, 'missing resource monitor')
+      state.workspaces[0].tabs.push({ ...tab, id: 'sleep', title: '<b>Quiet</b>' + 'x'.repeat(180) },
+        { ...tab, id: 'playing' })
+      window.publish(state)
+      const monitor = find('#resource-monitor')
+      click('#resources-btn')
+      await managerReady(() => monitor.open && monitorTimers.size === 1)
+      const area = find('.monitor-scroll')
+      check(monitor.getBoundingClientRect().top >= 46 && monitor.getBoundingClientRect().bottom <= innerHeight &&
+        area.scrollWidth <= area.clientWidth && monitor.scrollWidth <= monitor.clientWidth, 'monitor overflow')
+      check(document.activeElement.id === 'resource-close', 'monitor initial focus')
+      check(find('#resource-cpu').textContent === '—' && find('#resource-owner').textContent === 'Personal', 'first sample')
+      const quiet = find('#resource-tabs [data-action=suspendTab]')
+      check(quiet && !find('#resource-tabs b') && find('#resource-tabs').textContent.includes('Shared') &&
+        document.querySelectorAll('#resource-tabs button:not([hidden])').length === 1, 'literal and protected rows')
+      quiet.focus()
+      await monitorTick()
+      check(find('#resource-cpu').textContent === '1.5%' && document.activeElement === quiet, 'poll lost row focus')
+      for (const succeeds of [true, false]) {
+        suspension = {}
+        suspension.promise = new Promise((resolve, reject) => Object.assign(suspension, { resolve, reject }))
+        const firstCommand = commands.length
+        const staleTick = monitorTick
+        const staleAction = find('#resource-tabs [data-action=suspendTab]')
+        staleAction.click()
+        staleAction.click()
+        check(commands.slice(firstCommand).filter(([cmd]) => cmd === 'suspendTab').length === 1, 'duplicate suspension')
+        if (succeeds) click('#resource-close')
+        else monitor.dispatchEvent(new Event('cancel', { cancelable: true }))
+        for (let i = 0; i < 20 && monitor.open; i++) await Promise.resolve()
+        check(!monitor.open, 'monitor dismissal waited for suspension')
+        check(commands.slice(firstCommand).some(([cmd, value]) => cmd === 'manage' && value === false) &&
+          !monitorTimers.size && document.activeElement.id === 'resources-btn', 'dismissal did not restore the browser')
+        click('#resources-btn')
+        await managerReady(() => monitor.open && monitorTimers.size === 1)
+        const reopenedCommands = commands.length
+        await staleTick()
+        staleAction.click()
+        if (succeeds) suspension.resolve(true)
+        else suspension.reject(Error('late suspension failure'))
+        await suspension.promise.catch(() => {})
+        for (let i = 0; i < 8; i++) await Promise.resolve()
+        check(commands.length === reopenedCommands && monitor.open && monitorTimers.size === 1 &&
+          !monitor.hasAttribute('aria-busy') && !find('#resource-status').textContent &&
+          !!find('#resource-tabs [data-state=inactive]'), 'stale suspension affected the reopened monitor')
+      }
+      suspension = undefined
+      let reply
+      metricsReply = new Promise(resolve => { reply = resolve })
+      const oldSample = monitorTick()
+      click('#resource-close')
+      await managerReady(() => !monitor.open)
+      click('#resources-btn')
+      await managerReady(() => monitor.open && monitorTimers.size === 1)
+      reply({ cpu: 95, processes: 1, tabs: [] })
+      await oldSample
+      check(find('#resource-cpu').textContent === '1.5%' && !!find('#resource-tabs tr') &&
+        monitorTimers.size === 1, 'stale sample changed the reopened monitor')
+      click('#resource-tabs [data-action=suspendTab]')
+      await managerReady(() => !!find('#resource-tabs [data-state=suspended]'))
+      check(find('#tab-sleep').dataset.mark === 'moon', 'missing suspension indicator')
+      metricsFail = true
+      await monitorTick()
+      check(!find('#resource-tabs tr') && !find('#resource-empty').hidden, 'failed sample retained old rows')
+      metricsFail = false
+      await monitorTick()
+      check(find('#resource-tabs tr') && monitorTimers.size === 1, 'monitor did not retry')
+      const selectStart = commands.length
+      click('#resource-tabs [data-state=suspended] button')
+      await managerReady(() => !monitor.open)
+      check(JSON.stringify(commands.slice(selectStart)) === JSON.stringify([['select', 'sleep'], ['manage', false]]),
+        'opening a suspended tab did not select and close')
+      check(!monitorTimers.size && document.activeElement.id === 'resources-btn', 'sampling after close or lost focus')
+      state.workspaces[0].tabs.splice(1)
+      window.publish(state)
       const settings = find('#settings-dialog')
       const root = document.documentElement
       const openSettings = async () => {
@@ -521,7 +636,8 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-renderer-'))
 try {
   const src = path.join(__dirname, '../src')
   fs.cpSync(path.join(src, 'brand'), path.join(root, 'brand'), { recursive: true })
-  for (const file of ['style.css', 'ui.js', 'landscape.js', 'manager.css', 'manager.js', 'library.css', 'library.js', 'settings.css', 'settings.js']) {
+  for (const file of ['style.css', 'ui.js', 'landscape.js', 'manager.css', 'manager.js', 'library.css', 'library.js',
+    'settings.css', 'settings.js', 'resources.css', 'resources.js']) {
     fs.copyFileSync(path.join(src, file), path.join(root, file))
   }
   const html = fs.readFileSync(path.join(src, 'index.html'), 'utf8')

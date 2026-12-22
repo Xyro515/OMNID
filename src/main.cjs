@@ -1,6 +1,7 @@
 const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, safeStorage, screen, session } = require('electron');
 const { openStore } = require('./storage.cjs');
 const { createServices } = require('./services.cjs');
+const { createResourceSampler } = require('./resources.cjs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { address, canRun, newTab, newWorkspace, pageURL, pinnedCount, providerURL, reopenURL,
@@ -40,6 +41,11 @@ const workspaceContents = new Map();
 const closingContents = new WeakMap();
 const popupTitles = new WeakMap();
 const workspaceChanges = new Set();
+const tabActivity = new WeakMap();
+const childPopups = new WeakMap();
+const pendingSuspensions = new WeakSet();
+const suspensionClosing = new WeakSet();
+const sampleResources = createResourceSampler(() => app.getAppMetrics());
 
 function freshState() {
   const personal = newWorkspace('Personal');
@@ -158,6 +164,11 @@ function bindShortcuts(contents) {
         win.webContents.focus();
         win.webContents.send('settings-open');
       };
+    } else if (input.shift && !input.control && !input.alt && key === 'escape') {
+      action = () => {
+        win.webContents.focus();
+        win.webContents.send('resources-open');
+      };
     } else if (ctrl && !input.shift && key === 'l') {
       action = focusAddress;
     } else if (ctrl && !input.shift && key === 't') {
@@ -265,6 +276,10 @@ function protect(contents, workspace, partition) {
   contents.on('did-create-window', child => {
     const page = child.webContents;
     if (page.isDestroyed()) return;
+    if (!childPopups.has(contents)) childPopups.set(contents, new Set());
+    const children = childPopups.get(contents);
+    children.add(page);
+    page.once('destroyed', () => children.delete(page));
     if (ownsPage() && page.session === partition) {
       protect(page, workspace, partition);
       protectPopupTitle(child, workspace);
@@ -282,13 +297,22 @@ function resetTab(tab) {
 function tabView(workspace, tab) {
   if (views.has(tab.id)) return views.get(tab.id);
   const partition = workspaceSession(workspace);
-  const view = new WebContentsView({ webPreferences: { ...securePreferences, session: partition } });
+  const view = new WebContentsView({
+    webPreferences: { ...securePreferences, backgroundThrottling: true, session: partition },
+  });
   const contents = view.webContents;
   views.set(tab.id, view);
+  const activity = { navigation: 0, playing: 0 };
+  tabActivity.set(view, activity);
+  contents.on('media-started-playing', () => { activity.playing++; });
+  contents.on('media-paused', () => { activity.playing = Math.max(0, activity.playing - 1); });
   protect(contents, workspace, partition);
   bindShortcuts(contents);
   const paused = tab.error === 'interrupted' || tab.error === 'crashed';
-  let replay = restoredTabs.delete(tab) && !paused ? tab.url : null;
+  const restored = restoredTabs.delete(tab);
+  let resuming = tab.suspended === true && !paused;
+  let replay = restored && !paused ? tab.url : null;
+  delete tab.suspended;
   if (!paused) resetTab(tab);
   view.setVisible(false);
   let pendingURL;
@@ -299,9 +323,11 @@ function tabView(workspace, tab) {
   }
 
   function commit(url, sameDocument = false) {
+    activity.navigation++;
     if (!isLive() || !url || tab.error) return;
-    const visit = url !== 'about:blank' && url !== replay
+    const visit = !resuming && url !== 'about:blank' && url !== replay
       && (!sameDocument || reopenURL(url) !== reopenURL(tab.url));
+    resuming = false;
     replay = null;
     const persist = previousURLs.delete(tab) || tab.url !== url || lastError !== null;
     tab.url = url;
@@ -322,7 +348,10 @@ function tabView(workspace, tab) {
   }
 
   contents.on('did-start-navigation', details => {
-    if (!isLive() || !details.isMainFrame || details.isSameDocument) return;
+    if (!details.isMainFrame) return;
+    // Consent applies to this navigation, even if the next page keeps the same URL.
+    activity.navigation++;
+    if (!isLive() || details.isSameDocument) return;
     pendingURL = pageURL(details.url);
     tab.loading = true;
     tab.error = null;
@@ -359,6 +388,7 @@ function tabView(workspace, tab) {
   });
   contents.on('did-stop-loading', () => {
     if (!isLive()) return;
+    resuming = false;
     replay = null;
     if (providerFocus?.tabId === tab.id) providerFocus = undefined;
     // A cancelled retry or lazy restore can leave the page view hidden.
@@ -404,7 +434,8 @@ function activeTab(workspace) {
 }
 
 function activeView(workspace) {
-  return tabView(workspace, activeTab(workspace));
+  const view = tabView(workspace, activeTab(workspace));
+  if (!suspensionClosing.has(view)) return view;
 }
 
 function attach(view) {
@@ -434,7 +465,7 @@ function show() {
   const workspace = currentWorkspace();
   const tab = activeTab(workspace);
   if (providerFocus?.tabId !== tab.id) providerFocus = undefined;
-  attach(managing ? undefined : tabView(workspace, tab));
+  attach(managing ? undefined : activeView(workspace));
   layout();
   focusProviderTab(tab);
   publish();
@@ -451,6 +482,113 @@ function releaseTabView(id) {
 function closeTabView(id) {
   const view = releaseTabView(id);
   if (view) closeContents(view.webContents).catch(() => {});
+}
+
+function tabResourceState(workspace, tab, view, downloading) {
+  const contents = view?.webContents;
+  const live = contents && !contents.isDestroyed() && !closingContents.has(contents);
+  if (tab.suspended) return { status: 'suspended', reason: 'Select to reload' };
+  if (tab.error || (live && contents.isCrashed())) return { status: 'error', reason: 'Page needs a retry' };
+  if (tab.loading || (live && contents.isLoading())) return { status: 'loading', reason: 'Page is loading' };
+  if (tab.url === 'about:blank') return { status: 'blank', reason: 'Blank tab' };
+  if (!live) return { status: 'unloaded', reason: 'Select to load' };
+  if (tab.id === workspace.active) return { status: 'active', reason: 'Selected tab' };
+
+  let reason = null;
+  if (tab.pinned) reason = 'Pinned tab';
+  else if (contents.getURL() !== tab.url) reason = 'Page address is changing';
+  else if (reopenURL(tab.url) !== tab.url) reason = 'Address cannot be safely reopened';
+  else if (downloading) reason = 'Workspace has a download in progress';
+  else if (tabActivity.get(view).playing || contents.isCurrentlyAudible()) reason = 'Playing media';
+  else if (contents.isBeingCaptured()) reason = 'Page is being captured';
+  else if (services.hasMediaAccess(contents)) reason = 'Protected by microphone/camera access';
+  else if (childPopups.get(contents)?.size) reason = 'Tab has an open popup';
+  return { status: 'inactive', reason };
+}
+
+function workspaceResources(workspace) {
+  const { cpu, memory, processes, process: processMetrics } = sampleResources();
+  const pids = new Map();
+  const counts = new Map();
+  for (const owned of workspaceContents.values()) {
+    for (const contents of owned) {
+      if (contents.isDestroyed() || contents.isCrashed()) continue;
+      const pid = contents.getOSProcessId();
+      if (!pid || pid < 0) continue;
+      pids.set(contents, pid);
+      counts.set(pid, (counts.get(pid) ?? 0) + 1);
+    }
+  }
+  const downloading = services.busy(workspace.id);
+  const tabs = workspace.tabs.map(tab => {
+    const view = views.get(tab.id);
+    const { status, reason } = tabResourceState(workspace, tab, view, downloading);
+    const pid = pids.get(view?.webContents);
+    const metric = processMetrics(pid);
+    return {
+      id: tab.id, status, reason: reason ?? (pendingSuspensions.has(tab) ? 'Suspension in progress' : null),
+      cpu: metric?.cpu ?? null, memory: metric?.memory ?? null, shared: counts.get(pid) > 1,
+    };
+  });
+  return { cpu, memory, processes, tabs };
+}
+
+function closeForSuspension(contents) {
+  return new Promise(resolve => {
+    function finish(closed) {
+      contents.removeListener('destroyed', destroyed);
+      contents.removeListener('will-prevent-unload', vetoed);
+      resolve(closed);
+    }
+    const destroyed = () => finish(true);
+    // Preventing the event's default action would override the page's veto.
+    const vetoed = () => finish(false);
+    contents.once('destroyed', destroyed);
+    contents.once('will-prevent-unload', vetoed);
+    try {
+      contents.close({ waitForBeforeUnload: true });
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+async function suspendTab(workspace, arg) {
+  const tab = workspace.tabs.find(candidate => candidate.id === arg.tabId);
+  const view = views.get(tab.id);
+  function eligible() {
+    return !win.isDestroyed() && currentWorkspace() === workspace && canRun(state, 'suspendTab', arg)
+      && !workspaceChanges.has(workspace.id) && workspace.tabs.includes(tab) && views.get(tab.id) === view
+      && tabResourceState(workspace, tab, view, services.busy(workspace.id)).reason === null;
+  }
+  if (pendingSuspensions.has(tab) || !eligible()) return false;
+  const { navigation } = tabActivity.get(view);
+  pendingSuspensions.add(tab);
+  try {
+    const warning = await dialog.showMessageBox(win, {
+      type: 'warning', message: `Suspend tab ${workspace.tabs.indexOf(tab) + 1} on ${new URL(tab.url).host}?`,
+      detail: 'You may lose unsaved work and back/forward history. Reopening this tab loads the page with a new GET request.',
+      buttons: ['Cancel', 'Suspend'], defaultId: 0, cancelId: 0,
+    }).catch(() => null);
+    if (warning?.response !== 1 || !eligible() || tabActivity.get(view).navigation !== navigation) return false;
+
+    suspensionClosing.add(view);
+    const closed = await closeForSuspension(view.webContents);
+    suspensionClosing.delete(view);
+    if (views.get(tab.id) !== view) return false;
+    if (closed) {
+      releaseTabView(tab.id);
+      resetTab(tab);
+      tab.suspended = true;
+    }
+    if (!win.isDestroyed()) {
+      if (currentWorkspace() === workspace && workspace.active === tab.id) show();
+      else if (closed) publish();
+    }
+    return closed;
+  } finally {
+    pendingSuspensions.delete(tab);
+  }
 }
 
 function removeTab(workspace, id) {
@@ -686,6 +824,10 @@ function perform(name, arg) {
   switch (name) {
     case 'get':
       return state;
+    case 'resources':
+      return !workspaceChanges.has(workspace.id) && workspaceResources(workspace);
+    case 'suspendTab':
+      return suspendTab(workspace, arg);
     case 'library':
     case 'saveBookmark':
     case 'openEntry':
@@ -804,14 +946,16 @@ function perform(name, arg) {
       const url = address(arg, state.searchEngine);
       if (!url) return false;
       providerFocus = undefined;
-      const contents = activeView(workspace).webContents;
+      const contents = activeView(workspace)?.webContents;
+      if (!contents) return false;
       contents.loadURL(url).catch(() => {});
       if (!managing) contents.focus();
       return true;
     }
     case 'back':
     case 'forward': {
-      const history = activeView(workspace).webContents.navigationHistory;
+      const history = activeView(workspace)?.webContents.navigationHistory;
+      if (!history) return false;
       if (name === 'back' && history.canGoBack()) history.goBack();
       if (name === 'forward' && history.canGoForward()) history.goForward();
       return true;
@@ -819,14 +963,16 @@ function perform(name, arg) {
     case 'reload': {
       providerFocus = undefined;
       const tab = activeTab(workspace);
-      const contents = activeView(workspace).webContents;
+      const contents = activeView(workspace)?.webContents;
+      if (!contents) return false;
       if (tab.error) contents.loadURL(tab.url).catch(() => {});
       else contents.reload();
       return true;
     }
     case 'stop': {
       const tab = activeTab(workspace);
-      const contents = activeView(workspace).webContents;
+      const contents = activeView(workspace)?.webContents;
+      if (!contents) return false;
       if (tab.loading) {
         if (providerFocus?.tabId === tab.id) providerFocus = undefined;
         tab.loading = false;
