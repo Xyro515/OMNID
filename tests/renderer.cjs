@@ -72,6 +72,9 @@ function fixture(forceReducedMotion) {
     command: async (cmd, arg) => {
       if (cmd === 'get') return { ...state, build: { version: '1.2.3', updates: !forceReducedMotion } }
       commands.push([cmd, arg])
+      if (cmd === 'privacy') return { profiles: [{id:'default',name:'Default'}], current:'default',
+        enabled:true, site:'https://' + 'a'.repeat(60) + '.example.org', count:3 }
+      if (cmd === 'cleanPreview') return {token:'preview',counts:{history:2}}
       if (cmd === 'chooseUpdate') return 'cancelled'
       if (cmd === 'resources') {
         if (metricsReply) {
@@ -293,6 +296,16 @@ function fixture(forceReducedMotion) {
       verifySettings(switchDuration() === 0, 'app reduced motion ignored by switch')
       for (const panel of ['privacy', 'about', 'newtab']) {
         click('[data-panel=' + panel + ']')
+        if (panel === 'privacy') {
+          await managerReady(() => !find('#privacy-controls').disabled)
+          find('#profiles').open = find('#cleaner').open = true
+          click('#clean-preview')
+          await managerReady(() => !find('#clean-review').hidden)
+          check(document.activeElement.id === 'clean-cancel', 'cleaner must default to cancel')
+          settings.dispatchEvent(new Event('cancel', { cancelable: true }))
+          check(settings.open && find('#clean-review').hidden && document.activeElement.id === 'clean-preview',
+            'cancel removal without closing settings')
+        }
         check(options.scrollWidth <= options.clientWidth, 'horizontal overflow in ' + panel)
       }
       const previewTime = find('#preview-time')

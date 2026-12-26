@@ -1,5 +1,7 @@
 # OMNID Web Browser
 
+[Phase 11](docs/phase-11.md) adds workspace ad and tracker blocking, a data cleaner and local browser profiles in **Settings → Privacy**. Press **Ctrl+Shift+N** for a private window or **F12** to hide and mute OMNID. Press F12 again to return. Recording can continue while hidden.
+
 [Phase 10](docs/phase-10.md) adds **Ctrl+Shift+A** to find and organize tabs in your workspace. Group tabs, add emoji, switch to a vertical strip or compare two pages side by side. Press **F6** to switch panes. Regular and pinned tabs show the site's favicon when available.
 
 **Profile upgrade** — OMNID 0.1.1 upgrades saved profiles to SQLite schema v4. Older builds cannot read that schema. Keep a closed-profile backup if you plan to downgrade.

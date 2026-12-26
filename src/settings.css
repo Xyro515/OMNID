@@ -120,6 +120,18 @@
 #panel-privacy span { flex: 1; }
 #panel-privacy svg:first-child { color: var(--accent-text); }
 #panel-privacy svg:last-child { transform: rotate(-90deg); }
+#panel-privacy span, #privacy-owner { overflow-wrap: anywhere; min-width: 0; }
+#panel-privacy kbd { white-space: nowrap; color: var(--accent-text); font-size: 12px; }
+#panel-privacy details { border-top: 1px solid var(--line); }
+#panel-privacy summary { cursor: pointer; padding: 16px 2px; font-weight: 600; }
+#panel-privacy details[open] { padding-bottom: 12px; }
+#panel-privacy details p { font-size: 13px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+#panel-privacy details button { background: var(--accent-soft); width: auto; padding: 9px 12px; color: var(--accent-text); margin: 4px 0; }
+#panel-privacy #clean-confirm { color: #ff9db3; }
+#cleaner > label:not(.settings-row) { display: block; padding: 6px 0; }
+#cleaner input { width: 16px; height: 16px; vertical-align: middle; accent-color: var(--accent); }
+#profiles > div { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#profiles input, #profiles select { flex: 1; min-width: 130px; height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--field); color: var(--ink); }
 #panel-about { text-align: center; color: var(--muted); }
 #panel-about img { width: min(235px, 60%); border-radius: 20px; }
 #panel-about h3 { color: var(--ink); margin-bottom: 0; }

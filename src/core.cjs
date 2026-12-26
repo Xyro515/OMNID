@@ -229,6 +229,20 @@ function canRun(state, command, arg) {
   function scoped(...fields) {
     return exact('workspaceId', ...fields) && arg.workspaceId === workspace.id;
   }
+  if (command === 'privacy' || command === 'privateWindow') return scoped();
+  if (command === 'profileAdd') return scoped('name') && workspaceName(arg.name);
+  if (command === 'profileSwitch') return scoped('id') && typeof arg.id === 'string'
+    && (arg.id === 'default' || uuid.test(arg.id));
+  if (command === 'blocking') return scoped('enabled') && typeof arg.enabled === 'boolean';
+  if (command === 'allowSite') return scoped('site', 'allow') && typeof arg.allow === 'boolean'
+    && typeof arg.site === 'string' && /^https?:/.test(arg.site) && URL.parse(arg.site)?.origin === arg.site;
+  if (command === 'cleanPreview') return scoped('categories', 'range')
+    && ['hour', 'day', 'all'].includes(arg.range) && Array.isArray(arg.categories)
+    && arg.categories.length > 0 && arg.categories.length <= 3
+    && new Set(arg.categories).size === arg.categories.length
+    && [...arg.categories].every(key => ['history', 'downloads'].includes(key)
+      || (key === 'permissions' && arg.range === 'all'));
+  if (command === 'cleanApply') return scoped('token') && typeof arg.token === 'string' && uuid.test(arg.token);
   const validId = id => typeof id === 'string' && uuid.test(id);
   switch (command) {
     case 'organize':

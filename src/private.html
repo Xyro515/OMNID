@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>OMNID | Private Browsing</title>
+  <link rel="stylesheet" href="private.css">
+  <script src="private.js" defer></script>
+</head>
+<body>
+  <header class="chrome">
+    <form id="navigation" aria-label="Private browsing navigation">
+      <span class="mode">Private</span>
+      <button type="button" id="back" aria-label="Back" title="Back" disabled>&larr;</button>
+      <button type="button" id="forward" aria-label="Forward" title="Forward" disabled>&rarr;</button>
+      <button type="button" id="reload" aria-label="Reload" title="Reload" disabled>&#x21bb;</button>
+      <input type="text" id="address" aria-label="Search or enter an address" placeholder="Search or enter an address"
+        aria-keyshortcuts="Control+L" title="Search or enter an address (Ctrl+L)"
+        autocomplete="off" autocapitalize="none" spellcheck="false">
+    </form>
+    <p class="disclosure">Closing this window clears its private browsing data. Saved downloads remain on disk.</p>
+    <p id="status" role="status"></p>
+  </header>
+  <main>
+    <p>Websites and network operators can still see your activity.</p>
+  </main>
+</body>
+</html>

@@ -384,7 +384,7 @@ test('restore falls back to the saved origin for legacy, unavailable or malforme
 async function startWithState(raw, {
   confirm, clearData, beforeCommit, beforeWindowCommit, unclean = false, windowState, locked = false, alreadyOwnsLock = false,
   appearance = defaultAppearance, beforeAppearanceCommit, getAppMetrics = () => [], saveDownload, permission,
-  beforeWindowCreate, deferShellLoad = false,
+  beforeWindowCreate, deferShellLoad = false, hidden, profiles, confirmRestart,
 } = {}) {
   const app = new EventEmitter();
   let quit = false;
@@ -396,11 +396,13 @@ async function startWithState(raw, {
   const visits = [];
   const visible = new Set();
   const tabViews = [];
+  const windows = [];
   let menu;
   let savedRaw = raw;
   const lifecycle = [];
   const partitions = new Map();
   const cleanup = [];
+  const allContents = [];
   let lockRequests = 0;
   const shellSession = Object.assign(new EventEmitter(), {
     setPermissionRequestHandler(handler) { this.requestPermission = handler; },
@@ -409,8 +411,14 @@ async function startWithState(raw, {
     setDisplayMediaRequestHandler(handler) { this.requestDisplayMedia = handler; },
   });
   class Contents extends EventEmitter {
+    constructor() {
+      super();
+      allContents.push(this);
+      app.emit('web-contents-created', {}, this);
+    }
     url = '';
     requests = [];
+    ipc = { handle() {} };
     navigationHistory = { canGoBack: () => false, canGoForward: () => false };
     setWindowOpenHandler(handler) { this.open = handler; }
     send(channel, ...args) { this.emit(channel, ...args); }
@@ -419,6 +427,8 @@ async function startWithState(raw, {
       this.focusCount = (this.focusCount ?? 0) + 1;
     }
     isFocused() { return focusedContents === this; }
+    isAudioMuted() { return Boolean(this.muted); }
+    setAudioMuted(value) { this.muted = value; }
     getURL() { return this.url; }
     getTitle() { return ''; }
     getZoomLevel() { return this.zoomLevel ?? 0; }
@@ -448,7 +458,9 @@ async function startWithState(raw, {
       super();
       beforeWindowCreate?.(shellSession);
       win = this;
+      windows.push(this);
       this.options = options;
+      this.visible = options.show !== false;
       this.webContents = new Contents();
       focusedContents = this.webContents;
       this.on('blur', () => { this.focused = false; });
@@ -458,6 +470,7 @@ async function startWithState(raw, {
         addChildView: view => visible.add(view),
         removeChildView: view => visible.delete(view),
       };
+      app.emit('browser-window-created', {}, this);
     }
     loadFile(file) {
       const contents = this.webContents;
@@ -470,6 +483,7 @@ async function startWithState(raw, {
       };
       contents.emit('did-navigate', {}, url);
       if (!deferShellLoad) contents.emit('did-finish-load');
+      return Promise.resolve();
     }
     getContentSize() { return [1280, 820]; }
     setBounds(bounds) { this.bounds = bounds; }
@@ -482,7 +496,23 @@ async function startWithState(raw, {
     isFocused() { return this.focused; }
     isFullScreen() { return Boolean(this.fullScreen); }
     setFullScreen(value) { this.fullScreen = value; }
+    isVisible() { return this.visible; }
+    hide() { this.visible = false; }
+    show() { this.visible = true; this.emit('show'); }
+    showInactive() { this.show(); }
     focus() {}
+    close() {
+      const event = cancellableEvent();
+      this.emit('close', event);
+      if (!event.defaultPrevented) this.destroy();
+    }
+    static getFocusedWindow() { return windows.find(window => window.webContents.isFocused()); }
+    static getAllWindows() { return windows.filter(window => !window.isDestroyed()); }
+    destroy() {
+      this.destroyed = true;
+      this.webContents.close();
+      this.emit('closed');
+    }
   }
   class TabView {
     constructor({ webPreferences }) {
@@ -507,6 +537,7 @@ async function startWithState(raw, {
   const electron = {
     app,
     BrowserWindow: Window,
+    webContents: { getAllWebContents: () => allContents.filter(page => !page.isDestroyed()) },
     screen: { getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1366, height: 768 } }) },
     WebContentsView: TabView,
     Menu: {
@@ -516,6 +547,7 @@ async function startWithState(raw, {
     dialog: {
       showErrorBox: (...message) => errors.push(message.join(' ')),
       showMessageBox: confirm,
+      showMessageBoxSync: confirmRestart,
       showSaveDialogSync: saveDownload,
     },
     ipcMain: { handle: (_channel, handler) => { command = handler; } },
@@ -567,11 +599,178 @@ async function startWithState(raw, {
   const file = require.resolve('../src/main.cjs');
   const load = compileFunction(fs.readFileSync(file, 'utf8'), ['require', '__dirname'], { filename: file });
   const fromMain = require('node:module').createRequire(file);
-  load(name => ({ electron, './storage.cjs': storage })[name] ?? fromMain(name), require('node:path').dirname(file));
+  const modules = { electron, './storage.cjs': storage };
+  if (hidden) modules['./panic.cjs'] = { installPanic: () => ({ hidden, restoreAfterCancelledQuit() {} }) };
+  if (profiles) modules['./privacy.cjs'] = { ...fromMain('./privacy.cjs'), openProfiles: () => profiles };
+  load(name => modules[name] ?? fromMain(name), require('node:path').dirname(file));
   await new Promise(resolve => setImmediate(resolve));
   return { app, lifecycle, win, quit, error: errors.at(-1), errors, visible, tabViews, visits, writes, command, partitions, cleanup, lockRequests,
-    getMenu: () => menu, getSavedRaw: () => savedRaw };
+    windows, didQuit: () => quit, getMenu: () => menu, getSavedRaw: () => savedRaw };
 }
+
+function cancellableEvent() {
+  return { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+}
+
+test('profile switch waits for private transfers, including ones started during confirmation', async () => {
+  let prompts = 0;
+  let confirmRestart = () => 0;
+  const target = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Other' };
+  const root = { id: 'default', name: 'Default' };
+  const { win, command, tabViews, windows, didQuit } = await startWithState(undefined, {
+    profiles: { current: root.id, directory: __dirname, list: () => [root, target] },
+    saveDownload: () => require('node:path').resolve('fixture.txt'),
+    confirmRestart: () => { prompts++; return confirmRestart(); },
+  });
+  const shell = win.webContents;
+  const run = (name, arg) => command({ sender: shell, senderFrame: shell.mainFrame }, name, arg);
+  const scope = { workspaceId: run('get').active };
+  assert.equal(run('manage', true), true);
+  assert.equal(run('privateWindow', scope), true);
+  const page = tabViews.at(-1).webContents;
+  function download() {
+    const item = Object.assign(new EventEmitter(), {
+      getFilename: () => 'fixture.txt', setSavePath() {}, cancel() {},
+    });
+    page.session.emit('will-download', { preventDefault: assert.fail }, item, page);
+    return item;
+  }
+  const switchProfile = () => run('profileSwitch', { ...scope, id: target.id });
+  const active = download();
+  assert.equal(switchProfile(), false);
+  assert.equal(prompts, 0, 'Should skip the restart prompt during a private transfer');
+  active.emit('done', {}, 'completed');
+  let late;
+  confirmRestart = () => {
+    late = download();
+    return 1;
+  };
+  assert.equal(switchProfile(), false);
+  late.emit('done', {}, 'cancelled');
+  confirmRestart = () => 1;
+  assert.equal(switchProfile(), true);
+  download();
+  await new Promise(setImmediate);
+  assert.equal(didQuit(), false);
+  windows.at(-1).destroy();
+  assert.equal(switchProfile(), true);
+  await new Promise(setImmediate);
+  assert.equal(didQuit(), true);
+});
+
+for (const vetoAt of ['before-quit', 'close', 'workspace popup', 'private popup']) {
+  test(`profile restart cancelled by ${vetoAt} clears the switch and restores F12`, async () => {
+    const target = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Other' };
+    const root = { id: 'default', name: 'Default' };
+    const selected = [];
+    const { app, win, command, tabViews, windows, lifecycle } = await startWithState(undefined, {
+      profiles: { current: root.id, directory: __dirname, list: () => [root, target], select: id => selected.push(id) },
+      confirmRestart: () => 1,
+    });
+    const shell = win.webContents;
+    const run = (name, arg) => command({ sender: shell, senderFrame: shell.mainFrame }, name, arg);
+    const scope = { workspaceId: run('get').active };
+    assert.equal(run('manage', true), true);
+    let popup;
+    if (vetoAt.endsWith('popup')) {
+      if (vetoAt === 'private popup') assert.equal(run('privateWindow', scope), true);
+      popup = deliverPopup(tabViews.at(-1).webContents);
+      app.emit('browser-window-created', {}, popup);
+    }
+    if (vetoAt === 'before-quit') app.once('before-quit', event => event.preventDefault());
+    if (vetoAt === 'close') win.on('close', event => event.preventDefault());
+    const f12 = contents => contents.emit('before-input-event', cancellableEvent(), { type: 'keyDown', key: 'F12' });
+    let attempts = 0;
+    app.quit = () => {
+      attempts++;
+      const beforeQuit = cancellableEvent();
+      app.emit('before-quit', beforeQuit);
+      if (beforeQuit.defaultPrevented) return;
+      const close = cancellableEvent();
+      win.emit('close', close);
+      if (close.defaultPrevented) return;
+      if (vetoAt === 'private popup') windows.at(-1).close();
+      const unload = cancellableEvent();
+      popup.webContents.emit('will-prevent-unload', unload);
+      assert.equal(unload.defaultPrevented, false);
+    };
+    assert.equal(run('profileSwitch', { ...scope, id: target.id }), true);
+    if (vetoAt === 'private popup') {
+      f12(shell);
+      assert.equal(win.isVisible(), false);
+    }
+    await new Promise(setImmediate);
+    assert.equal(attempts, 1);
+    assert.equal(win.isVisible(), true, 'A cover closed during a quit restores surviving windows after the veto');
+    f12(shell);
+    assert.equal(win.isVisible(), false);
+    f12(windows.at(-1).webContents);
+    assert.equal(win.isVisible(), true, 'F12 restores the browser after the cancelled quit');
+    assert.equal(run('privacy', scope).current, root.id);
+    app.emit('before-quit', cancellableEvent());
+    app.emit('will-quit');
+    assert.equal(lifecycle.at(-1), true);
+    assert.deepEqual(selected, []);
+  });
+}
+
+for (const ordinaryQuit of [false, true]) {
+  test(`profile restart ${ordinaryQuit ? 'does not take over an ordinary quit' : 'selects and relaunches after a clean quit'}`, async () => {
+    const target = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Other' };
+    const root = { id: 'default', name: 'Default' };
+    const selected = [];
+    const { app, win, command, tabViews } = await startWithState(undefined, {
+      profiles: { current: root.id, directory: __dirname, list: () => [root, target], select: id => selected.push(id) },
+      confirmRestart: () => 1,
+    });
+    const shell = win.webContents;
+    const run = (name, arg) => command({ sender: shell, senderFrame: shell.mainFrame }, name, arg);
+    const scope = { workspaceId: run('get').active };
+    const popup = deliverPopup(tabViews[0].webContents);
+    app.emit('browser-window-created', {}, popup);
+    popup.webContents.on('will-prevent-unload', event => event.preventDefault());
+    let relaunches = 0;
+    let attempts = 0;
+    app.relaunch = () => { relaunches++; };
+    app.quit = () => {
+      attempts++;
+      app.emit('before-quit', cancellableEvent());
+      const unload = cancellableEvent();
+      popup.webContents.emit('will-prevent-unload', unload);
+      assert.equal(unload.defaultPrevented, true);
+      setImmediate(() => app.emit('will-quit'));
+    };
+    assert.equal(run('manage', true), true);
+    assert.equal(run('profileSwitch', { ...scope, id: target.id }), true);
+    if (ordinaryQuit) app.quit();
+    await new Promise(setImmediate);
+    await new Promise(setImmediate);
+    assert.equal(attempts, 1);
+    assert.deepEqual(selected, ordinaryQuit ? [] : [target.id]);
+    assert.equal(relaunches, ordinaryQuit ? 0 : 1);
+  });
+}
+
+test('panic preserves existing workspace navigation while blocking new popups', async () => {
+  let paused = false;
+  const { tabViews } = await startWithState(undefined, { hidden: () => paused });
+  const page = tabViews[0].webContents;
+  const existing = deliverPopup(page).webContents;
+  const url = 'https://example.test/redirect';
+  const late = deliverPopup(page, { url, defer: true });
+  paused = true;
+  for (const contents of [page, existing]) {
+    for (const name of ['will-navigate', 'will-redirect']) {
+      contents.emit(name, { url, preventDefault: assert.fail });
+      assertPrevented(contents, name, 'file:///untrusted');
+    }
+    assert.equal(contents.open({ url }).action, 'deny');
+  }
+  page.emit('did-create-window', late, { url });
+  assert.equal(late.isDestroyed(), true);
+  paused = false;
+  assert.equal(page.open({ url }).action, 'allow');
+});
 
 function commitPage(page, url) {
   page.url = url;
@@ -1072,7 +1271,9 @@ test('sampler caches bursts and primes CPU after idle, missing readings and PID 
   assert.equal(sample().cpu, null);
 });
 
-function deliverPopup(opener, { url = 'about:blank', committedURL = '', frameOrigin, partition = opener.session } = {}) {
+function deliverPopup(opener, {
+  url = 'about:blank', committedURL = '', frameOrigin, partition = opener.session, defer = false,
+} = {}) {
   const options = opener.open({ url }).overrideBrowserWindowOptions;
   const popup = new EventEmitter();
   popup.webContents = new opener.constructor();
@@ -1087,7 +1288,7 @@ function deliverPopup(opener, { url = 'about:blank', committedURL = '', frameOri
     popup.emit('page-title-updated', { preventDefault: () => { prevented = true; } }, title);
     if (!prevented) popup.setTitle(title);
   };
-  opener.emit('did-create-window', popup, { url });
+  if (!defer) opener.emit('did-create-window', popup, { url });
   return popup;
 }
 

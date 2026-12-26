@@ -1,6 +1,6 @@
 {
   "name": "identity-browser",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "main": "src/main.cjs",
   "scripts": {
@@ -11,8 +11,9 @@
     "test:package": "node tests/package-smoke.cjs",
     "phase03:auth": "electron scripts/phase03-auth.cjs",
     "phase00:auth": "electron scripts/phase00-auth.cjs",
-    "test": "node --test tests/core.test.cjs tests/auth-launcher.test.cjs tests/storage.test.cjs tests/library.test.cjs tests/security.test.cjs tests/packaging.test.cjs tests/msi.test.cjs",
-    "test:regression": "npm test && npm run test:renderer && npm run test:electron && npm run test:tabs && npm run test:workspaces && npm run test:onboarding && npm run test:recovery && npm run test:library && npm run test:appearance && npm run test:resources && npm run test:security && npm run test:organization",
+    "test": "node --test tests/core.test.cjs tests/auth-launcher.test.cjs tests/storage.test.cjs tests/library.test.cjs tests/security.test.cjs tests/packaging.test.cjs tests/msi.test.cjs tests/privacy.test.cjs tests/private.test.cjs",
+    "test:regression": "npm test && npm run test:renderer && npm run test:electron && npm run test:tabs && npm run test:workspaces && npm run test:onboarding && npm run test:recovery && npm run test:library && npm run test:appearance && npm run test:resources && npm run test:security && npm run test:organization && npm run test:privacy",
+    "test:privacy": "node tests/electron-smoke.cjs --privacy",
     "test:organization": "node tests/electron-smoke.cjs --organization",
     "test:security": "node tests/electron-smoke.cjs --security",
     "test:renderer": "node tests/renderer.cjs",

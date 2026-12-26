@@ -11,6 +11,7 @@ async function run() {
   assert.ok(path.isAbsolute(electron) && fs.existsSync(electron), 'Missing Electron executable')
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-smoke-'))
   const tabs = process.argv.includes('--tabs')
+  const privacy = process.argv.includes('--privacy')
   const workspaces = process.argv.includes('--workspaces')
   const onboarding = process.argv.includes('--onboarding')
   const recovery = process.argv.includes('--recovery')
@@ -35,6 +36,19 @@ async function run() {
   let iconOrigin
   let offline = true
   const server = http.createServer((req, res) => {
+    if (privacy) {
+      if (req.url === '/hidden-redirect') return res.writeHead(302, { Location: '/after-redirect' }).end()
+      if (req.url === '/private-download') {
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': 1024,
+          'Content-Disposition': 'attachment; filename="fixture.bin"' })
+        res.write(Buffer.alloc(128))
+        const timer = setTimeout(() => res.end(Buffer.alloc(896)), 15000)
+        res.on('close', () => clearTimeout(timer))
+        return
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' })
+      return res.end('<title>Privacy fixture</title>')
+    }
     if (organization) {
       if (req.url === '/logo.svg') {
         res.writeHead(200, { 'Content-Type': 'image/svg+xml' })
@@ -102,6 +116,7 @@ async function run() {
     })
     const origin = 'http://127.0.0.1:' + server.address().port
     const [driver, ...steps] = benchmark ? ['benchmark-driver.cjs', 'measure', 'lazy-restore']
+      : privacy ? ['phase11-driver.cjs', 'privacy', 'second-profile', 'cancel-switch', 'original-profile']
       : organization ? ['phase10-driver.cjs', 'organize', 'restore-groups']
       : security ? ['phase08-driver.cjs', 'security']
       : resources ? ['phase07-driver.cjs', 'resources', 'restore-resources']

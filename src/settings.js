@@ -100,6 +100,8 @@ function createSettings(call, openLibrary) {
   }
 
   function section(name) {
+    if (name === 'privacy') loadPrivacy();
+    else cancelReview();
     for (const tab of tabs) {
       const selected = tab.dataset.panel === name;
       tab.setAttribute('aria-pressed', String(selected));
@@ -176,7 +178,107 @@ function createSettings(call, openLibrary) {
     preview();
   };
   form.onsubmit = event => { event.preventDefault(); close(true); };
-  dialog.oncancel = event => { event.preventDefault(); close(); };
+  let siteOrigin, privacyOwner, currentProfile, reviewToken, serial = 0;
+  function cancelReview() {
+    reviewToken = undefined;
+    $('clean-review').hidden = true;
+    $('clean-preview').hidden = false;
+  }
+  function loadPrivacy() {
+    privacyOwner = workspace.id;
+    $('privacy-owner').textContent = workspace.name;
+    $('privacy-controls').disabled = true;
+    $('profiles').open = $('cleaner').open = false;
+    $('profile-name').value = '';
+    cancelReview();
+    request('privacy');
+  }
+  function profileSelection() {
+    $('profile-switch').disabled = $('profile-select').value === currentProfile;
+  }
+  async function request(command, data = {}) {
+    const owner = privacyOwner;
+    const ticket = ++serial;
+    const valid = () => ticket === serial && dialog.open && workspace.id === owner && !$('panel-privacy').hidden;
+    notice();
+    try {
+      const result = await call(command, { workspaceId: owner, ...data });
+      if (!valid()) return;
+      if (!result) throw Error();
+      if (command === 'privateWindow' || command === 'profileSwitch') return;
+      if (command === 'cleanPreview') {
+        reviewToken = result.token;
+        const labels = { history: 'visits', permissions: 'site permissions', downloads: 'download records' };
+        const counts = Object.entries(result.counts).map(([key, count]) => count + ' ' + labels[key]);
+        $('clean-summary').textContent = workspace.name + ' · ' + $('clean-range').selectedOptions[0].text + ' · ' + counts.join(', ') + '. This cannot be undone.';
+        $('clean-preview').hidden = true;
+        $('clean-review').hidden = false;
+        $('clean-cancel').focus();
+        return;
+      }
+      if (command === 'cleanApply') {
+        cancelReview();
+        notice('Selected records cleared.');
+        $('clean-preview').focus();
+        return;
+      }
+      if (!result.profiles) throw Error();
+      siteOrigin = result.site;
+      currentProfile = result.current;
+      const selected = result.profiles.find(p => p.id === currentProfile);
+      $('privacy-owner').textContent = selected.name + '  /  ' + workspace.name;
+      $('profile-select').replaceChildren(...result.profiles.map(p => new Option(p.name, p.id)));
+      $('profile-select').value = command === 'profileAdd' ? result.profiles.at(-1).id : currentProfile;
+      if (command === 'profileAdd') {
+        $('profile-name').value = '';
+        notice('Profile created. Switch when ready.');
+      }
+      profileSelection();
+      $('block-ads').checked = result.enabled;
+      $('allow-site').checked = result.excepted;
+      $('allow-site').disabled = !result.site || !result.enabled;
+      $('site-report').textContent = result.site ? result.site + ' · ' + result.count + ' blocked' : 'Visit a website first.';
+      $('privacy-controls').disabled = false;
+    } catch {
+      if (!valid()) return;
+      cancelReview();
+      if (command === 'blocking' || command === 'allowSite') $('privacy-controls').disabled = true;
+      notice(command === 'profileAdd' ? 'Choose a unique profile name and check disk access.'
+        : command === 'profileSwitch' ? 'Switch cancelled or unavailable. Finish downloads first.'
+        : 'Could not complete this action. Reopen Privacy and try again.');
+    }
+  }
+  $('block-ads').onchange = event => request('blocking', { enabled: event.target.checked });
+  $('allow-site').onchange = event => request('allowSite', { site: siteOrigin, allow: event.target.checked });
+  $('private-window').onclick = () => request('privateWindow');
+  $('profile-select').onchange = profileSelection;
+  $('profile-switch').onclick = () => {
+    if (dirty()) return notice('Save or cancel appearance changes before switching profiles.');
+    request('profileSwitch', { id: $('profile-select').value });
+  };
+  $('profile-add').onclick = () => request('profileAdd', { name: $('profile-name').value.trim() });
+  $('profile-name').onkeydown = event => {
+    if (event.key === 'Enter') { event.preventDefault(); $('profile-add').click(); }
+  };
+  $('cleaner').onchange = () => {
+    serial++;
+    cancelReview();
+    const permissions = $('cleaner').querySelector('[value=permissions]');
+    permissions.disabled = $('clean-range').value !== 'all';
+    if (permissions.disabled) permissions.checked = false;
+  };
+  $('clean-preview').onclick = () => {
+    const categories = [...$('cleaner').querySelectorAll('input:checked')].map(field => field.value);
+    if (!categories.length) return notice('Select a category first.');
+    request('cleanPreview', { categories, range: $('clean-range').value });
+  };
+  $('clean-confirm').onclick = () => request('cleanApply', { token: reviewToken });
+  $('clean-cancel').onclick = () => { cancelReview(); $('clean-preview').focus(); };
+  dialog.oncancel = event => {
+    event.preventDefault();
+    if (reviewToken && !$('panel-privacy').hidden && $('cleaner').open) $('clean-cancel').click();
+    else close();
+  };
   $('settings-reset').onclick = () => {
     fill(defaults);
     preview();

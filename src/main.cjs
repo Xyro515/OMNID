@@ -1,5 +1,13 @@
 const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, safeStorage, screen, session } = require('electron');
 const { openStore } = require('./storage.cjs');
+const { openProfiles, createFilter } = require('./privacy.cjs');
+const { installPanic } = require('./panic.cjs');
+const { openPrivate } = require('./private.cjs');
+const { randomUUID } = require('node:crypto');
+const filters = new Map();
+const privateTransfers = new Set();
+let profiles, cleanup, pendingRestart, quitAttempt;
+let hidden = () => false;
 const { createIconCache } = require('./icon-cache.cjs');
 let iconCache;
 const { createServices } = require('./services.cjs');
@@ -136,6 +144,9 @@ function workspaceSession(workspace) {
   if (!workspaceSessions.has(workspace.id)) {
     const partition = session.fromPartition('persist:workspace-' + workspace.id);
     services.install(partition, workspace);
+    const filter = createFilter();
+    filter.install(partition);
+    filters.set(workspace.id, filter);
     workspaceSessions.set(workspace.id, partition);
   }
   return workspaceSessions.get(workspace.id);
@@ -301,7 +312,7 @@ function protect(contents, workspace, partition) {
   contents.on('will-redirect', guard);
   contents.on('will-attach-webview', deny);
   contents.setWindowOpenHandler(({ url }) => {
-    if (!ownsPage() || !pageURL(url)) return { action: 'deny' };
+    if (hidden() || !ownsPage() || !pageURL(url)) return { action: 'deny' };
     return {
       action: 'allow',
       overrideBrowserWindowOptions: {
@@ -320,7 +331,7 @@ function protect(contents, workspace, partition) {
     const children = childPopups.get(contents);
     children.add(page);
     page.once('destroyed', () => children.delete(page));
-    if (ownsPage() && page.session === partition) {
+    if (!hidden() && ownsPage() && page.session === partition) {
       protect(page, workspace, partition);
       protectPopupTitle(child, workspace);
     } else {
@@ -752,6 +763,7 @@ async function retireWorkspace(workspace, deleting) {
     save(next);
     state = next;
     workspaceSessions.delete(id);
+    filters.delete(id);
     services.forget(id);
     publish(false);
     return true;
@@ -919,6 +931,79 @@ function libraryAction(workspace, name, arg) {
   }
 }
 
+function launchPrivate() {
+  if (hidden() || win.isDestroyed()) return false;
+  openPrivate({
+    BrowserWindow, WebContentsView, session, dialog, securePreferences, hidden,
+    searchEngine: state.searchEngine,
+    installFilter: partition => createFilter().install(partition),
+    onDownloadActivity(window, active) {
+      if (active) privateTransfers.add(window);
+      else privateTransfers.delete(window);
+    },
+  });
+  return true;
+}
+
+function downloadsActive() {
+  return privateTransfers.size > 0 || state.workspaces.some(workspace => services.busy(workspace.id));
+}
+
+function privacyAction(name, arg, workspace) {
+  const id = workspace.id;
+  if (!managing || hidden() || workspaceChanges.has(id) || pendingRestart || quitAttempt?.profile) return false;
+  const tab = activeTab(workspace);
+  const page = views.get(tab.id)?.webContents;
+  const site = !tab.error && !tab.loading && page && !page.isDestroyed() && page.getURL() === tab.url
+    && /^https?:/.test(tab.url) ? new URL(tab.url).origin : null;
+  const filter = filters.get(id);
+  switch (name) {
+    case 'privateWindow': return launchPrivate();
+    case 'blocking': filter.enable(arg.enabled); break;
+    case 'allowSite':
+      if (!site || site !== arg.site) return false;
+      filter.allow(site, arg.allow);
+      break;
+    case 'profileAdd': profiles.add(arg.name); break;
+    case 'profileSwitch': {
+      const target = profiles.list().find(p => p.id === arg.id);
+      if (!target || target.id === profiles.current || downloadsActive()) return false;
+      if (dialog.showMessageBoxSync(win, { type: 'question', buttons: ['Cancel', 'Restart'],
+        defaultId: 0, cancelId: 0, message: 'Restart OMNID in ' + target.name + '?',
+        detail: 'Save your work first. This closes all windows, including private sessions.' }) !== 1) return false;
+      if (downloadsActive()) return false;
+      const restart = { profile: target.id, started: false };
+      pendingRestart = restart;
+      setImmediate(() => {
+        if (pendingRestart !== restart) return;
+        if (!downloadsActive()) {
+          restart.started = true;
+          app.quit();
+        }
+        if (pendingRestart === restart) pendingRestart = undefined;
+      });
+      return true;
+    }
+    case 'cleanPreview': {
+      cleanup = undefined;
+      services.flushDownloads(id);
+      const now = Date.now();
+      const since = arg.range === 'all' ? 0 : now - (arg.range === 'hour' ? 3600000 : 86400000);
+      const plan = store.library.previewCleanup(id, arg.categories, since, now);
+      cleanup = { id, token: randomUUID(), plan };
+      return { counts: plan.counts, token: cleanup.token };
+    }
+    case 'cleanApply': {
+      if (!cleanup || cleanup.id !== id || cleanup.token !== arg.token) return false;
+      const { plan } = cleanup;
+      cleanup = undefined;
+      plan.apply();
+      return true;
+    }
+  }
+  return { ...filter.status(site), profiles: profiles.list(), current: profiles.current };
+}
+
 function perform(name, arg) {
   if (name === 'split') return splitCommand(currentWorkspace(), arg);
   if (!canRun(state, name, arg)) return false;
@@ -927,6 +1012,16 @@ function perform(name, arg) {
   switch (name) {
     case 'get':
       return { ...shellState(), build: updater.info() };
+    case 'privacy':
+    case 'blocking':
+    case 'allowSite':
+    case 'profileAdd':
+    case 'profileSwitch':
+    case 'privateWindow':
+    case 'cleanPreview':
+    case 'cleanApply':
+      try { return privacyAction(name, arg, workspace); }
+      catch { throw new Error('Privacy operation unavailable.'); }
     case 'organize': {
       const next = organize(workspace, arg);
       if (!next || workspaceChanges.has(workspace.id) || !commitWorkspace(workspace, next)) return false;
@@ -953,6 +1048,7 @@ function perform(name, arg) {
         throw new Error('Unable to access this workspace library.');
       }
     case 'manage':
+      cleanup = undefined;
       if (arg) providerFocus = undefined;
       managing = arg;
       show();
@@ -1140,6 +1236,12 @@ function trackWindow() {
 }
 
 async function start() {
+  const root = app.getPath('userData');
+  profiles = openProfiles(root);
+  if (profiles.directory !== root) {
+    app.setPath('userData', profiles.directory);
+    app.setPath('sessionData', profiles.directory);
+  }
   await app.whenReady();
   store = openStore(app.getPath('userData'), freshState, pathStorage);
   state = { ...store.state, appearance: store.appearance };
@@ -1147,7 +1249,7 @@ async function start() {
   services = createServices({
     library: store.library,
     currentPage: workspace => {
-      if (managing || win.isDestroyed() || currentWorkspace() !== workspace || !visible?.getVisible()) return;
+      if (hidden() || managing || win.isDestroyed() || currentWorkspace() !== workspace || !visible?.getVisible()) return;
       return visible.webContents;
     },
     owns: (workspace, contents) => !win.isDestroyed() && !contents.isDestroyed()
@@ -1179,7 +1281,14 @@ async function start() {
       clean = false;
       console.error('OMNID could not finish saving the session.');
     }
-    updater.onQuit(clean);
+    if (quitAttempt?.profile && clean) {
+      try {
+        profiles.select(quitAttempt.profile);
+        app.relaunch();
+      } catch {
+        dialog.showErrorBox('Profile switch failed', 'Open OMNID again to check the current profile.');
+      }
+    } else updater.onQuit(clean);
   });
   for (const workspace of state.workspaces) {
     for (const tab of workspace.tabs) {
@@ -1198,6 +1307,30 @@ async function start() {
   shellSession.setDevicePermissionHandler(() => false);
   shellSession.setDisplayMediaRequestHandler((_request, callback) => callback({}));
   shellSession.on('will-download', deny);
+  const panic = installPanic({ app, BrowserWindow, webContents: require('electron').webContents,
+    securePreferences, recording: page => services.hasMediaAccess(page) || page.isBeingCaptured(),
+    openPrivate: launchPrivate, quitting: () => Boolean(quitAttempt) });
+  hidden = panic.hidden;
+  function observeQuitVeto(event, preventedMeansVeto) {
+    const attempt = quitAttempt;
+    if (!attempt) return;
+    // Read the event after synchronous listeners have had a chance to prevent it.
+    queueMicrotask(() => {
+      if (quitAttempt !== attempt || Boolean(event.defaultPrevented) !== preventedMeansVeto) return;
+      quitAttempt = undefined;
+      panic.restoreAfterCancelledQuit();
+    });
+  }
+  app.on('before-quit', event => {
+    quitAttempt = { profile: pendingRestart?.started ? pendingRestart.profile : undefined };
+    pendingRestart = undefined;
+    observeQuitVeto(event, true);
+  });
+  app.on('browser-window-created', (_, window) => {
+    window.on('close', event => observeQuitVeto(event, true));
+    // Preventing this event allows the window to close despite beforeunload.
+    window.webContents.on('will-prevent-unload', event => observeQuitVeto(event, false));
+  });
   win = new BrowserWindow({
     ...bounds,
     minWidth: 640,
@@ -1230,6 +1363,7 @@ async function start() {
     if (win.isDestroyed() || details.reason === 'clean-exit') return;
     readyShellFrame = undefined;
     managing = false;
+    cleanup = undefined;
     providerFocus = undefined;
     attach(undefined);
     if (recoveredShell) {

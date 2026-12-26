@@ -169,6 +169,8 @@
       <dt>History</dt><dd>Ctrl + H</dd>
       <dt>Downloads</dt><dd>Ctrl + J</dd>
       <dt>Settings</dt><dd>Ctrl + ,</dd>
+      <dt>Private window</dt><dd>Ctrl + Shift + N</dd>
+      <dt>Hide or restore windows</dt><dd>F12</dd>
       <dt>Resource monitor</dt><dd>Shift + Esc</dd>
     </dl>
   </dialog>
@@ -349,7 +351,41 @@
           </label>
         </section>
         <section id="panel-privacy" hidden>
-          <p class="settings-note">Library records and site access belong to the current workspace.</p>
+          <p id="privacy-owner" class="settings-note"></p>
+          <button type="button" id="private-window" class="settings-row">
+            <svg><use href="#shield"/></svg><span>Open private window<small>Temporary session · Saved downloads stay on disk.</small></span><kbd>Ctrl Shift N</kbd>
+          </button>
+          <div class="settings-row"><span>Panic button<small>Hide windows and mute audio. Recording can continue. Press again to return.</small></span><kbd>F12</kbd></div>
+          <fieldset id="privacy-controls" disabled>
+            <label class="settings-row"><span>Block ads and trackers<small>Local rules for this workspace session. Reload the site after changes.</small></span>
+              <input type="checkbox" role="switch" id="block-ads"></label>
+            <label class="settings-row"><span>Allow ads and trackers on this site<small id="site-report"></small></span>
+              <input type="checkbox" role="switch" id="allow-site"></label>
+            <details id="cleaner">
+              <summary>Clear browsing data</summary>
+              <label class="settings-row">Time range<select id="clean-range">
+                <option value="hour">Last hour</option><option value="day">Last 24 hours</option><option value="all">All time</option>
+              </select></label>
+              <label><input type="checkbox" value="history" checked> Browsing history</label>
+              <label><input type="checkbox" value="downloads"> Finished download records</label>
+              <label><input type="checkbox" value="permissions" disabled> Site permissions (all time only)</label>
+              <p>Files, bookmarks, open tabs and sign-ins stay intact. Reload pages to apply permission changes.</p>
+              <button type="button" id="clean-preview">Preview removal</button>
+              <div id="clean-review" hidden>
+                <p role="status" id="clean-summary"></p>
+                <button type="button" id="clean-cancel">Cancel</button>
+                <button type="button" id="clean-confirm">Clear permanently</button>
+              </div>
+            </details>
+            <details id="profiles">
+              <summary>Browser profiles</summary>
+              <p>Each profile has separate workspaces, settings and sign-ins on this PC. Switching restarts OMNID.</p>
+              <div><select id="profile-select" aria-label="Local profile"></select>
+              <button type="button" id="profile-switch">Switch profile</button></div>
+              <div><input id="profile-name" maxlength="40" placeholder="New profile name" aria-label="New profile name">
+              <button type="button" id="profile-add">Create profile</button></div>
+            </details>
+          </fieldset>
           <button type="button" data-library="permissions" class="settings-row">
             <svg><use href="#shield"/></svg><span>Site permissions<small>Review or reset access to notifications, location, camera and microphone.</small></span><svg><use href="#chevron"/></svg>
           </button>

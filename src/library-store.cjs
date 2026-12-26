@@ -166,6 +166,14 @@ function createLibrary(db, storage) {
   const bookmark = db.prepare(`INSERT INTO bookmarks (id, workspace_id, origin, path_ciphertext, folder, time)
     SELECT ?, id, ?, ?, ?, ? ${fromWorkspace} RETURNING *`);
   const clearHistory = db.prepare(`DELETE FROM history WHERE ${exactWorkspace}`);
+  const cleanable = new Map(['history', 'downloads', 'permissions'].map(section => {
+    const where = exactWorkspace + (section === 'permissions' ? '' : ' AND time BETWEEN ? AND ?')
+      + (section === 'downloads' ? " AND status <> 'progressing'" : '');
+    return [section, {
+      ids: db.prepare(`SELECT id FROM ${section} WHERE ${where} ORDER BY id`),
+      remove: db.prepare(`DELETE FROM ${section} WHERE ${where}`),
+    }];
+  }));
   const findPermission = db.prepare(`SELECT * FROM permissions WHERE ${exactWorkspace} AND origin = ? AND permission = ?`);
   const setPermission = db.prepare(`INSERT INTO permissions (id, workspace_id, origin, permission, decision)
     SELECT ?, id, ?, ?, ? ${fromWorkspace}
@@ -178,6 +186,32 @@ function createLibrary(db, storage) {
     RETURNING *`);
 
   return {
+    previewCleanup(w, categories, since, until) {
+      if (!ownsScope(w) || !validTime(since) || !validTime(until) || since > until) throw Error('Invalid range');
+      const plan = categories.map(section => {
+        const query = cleanable.get(section);
+        if (!query || (section === 'permissions' && since)) throw Error('Invalid category');
+        const args = section === 'permissions' ? [w, w] : [w, w, since, until];
+        const read = () => query.ids.all(...args).map(row => row.id);
+        return { section, ids: read(), read, remove: () => query.remove.run(...args) };
+      });
+      return {
+        counts: Object.fromEntries(plan.map(item => [item.section, item.ids.length])),
+        apply() {
+          db.exec('BEGIN IMMEDIATE');
+          try {
+            for (const item of plan) {
+              if (item.read().join() !== item.ids.join()) throw Error('Preview changed');
+              item.remove();
+            }
+            db.exec('COMMIT');
+          } catch (error) {
+            db.exec('ROLLBACK');
+            throw error;
+          }
+        },
+      };
+    },
     list(w, section, offset, limit, filter = '') {
       const read = list.get(section);
       if (!read || !validTime(offset) || !validTime(limit) || !ownsScope(w)) return [];
