@@ -126,6 +126,7 @@ function fixture(forceReducedMotion) {
     onFocusAddress: callback => { window.focusAddressBar = callback },
     onLibrary: callback => { window.openLibrary = callback },
     onSettings: callback => { window.showSettings = callback },
+    onOrganizer: callback => { window.showOrganizer = callback },
     onResources: callback => { window.showResources = callback },
     engineVersion: 'fixture',
     onDownloads: () => {}
@@ -219,6 +220,15 @@ function fixture(forceReducedMotion) {
       check(!monitorTimers.size && document.activeElement.id === 'resources-btn', 'sampling after close or lost focus')
       state.workspaces[0].tabs.splice(1)
       window.publish(state)
+      click('#organize-tabs')
+      await managerReady(() => find('#organizer').open)
+      check(document.activeElement.id === 'tab-search', 'search autofocus')
+      const org = find('#organizer')
+      check(org.getBoundingClientRect().top >= 46 && org.scrollWidth <= org.clientWidth, 'tab organizer geometry')
+      check(!find('#org-results').textContent.includes('two.test'), 'wrong workspace tab in search')
+      click('#org-close')
+      await managerReady(() => !org.open)
+      check(document.activeElement.id === 'organize-tabs', 'organizer focus return')
       const settings = find('#settings-dialog')
       const root = document.documentElement
       const openSettings = async () => {
@@ -652,7 +662,7 @@ try {
   const src = path.join(__dirname, '../src')
   fs.cpSync(path.join(src, 'brand'), path.join(root, 'brand'), { recursive: true })
   for (const file of ['style.css', 'ui.js', 'landscape.js', 'manager.css', 'manager.js', 'library.css', 'library.js',
-    'settings.css', 'settings.js', 'resources.css', 'resources.js']) {
+    'settings.css', 'settings.js', 'resources.css', 'resources.js', 'organizer.js', 'organizer.css']) {
     fs.copyFileSync(path.join(src, file), path.join(root, file))
   }
   const html = fs.readFileSync(path.join(src, 'index.html'), 'utf8')

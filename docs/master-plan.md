@@ -197,7 +197,7 @@ The original estimate of 37–71 development days assumes one AI-assisted develo
 
 ### Proposed phases 10-18
 
-The following work is proposed for after the Windows v1.0 release. Each phase builds on the existing browser. Estimate each separately after checking dependencies. The [priority features](#priority-features) and [additional features](#additional-features) below share these phase numbers.
+[Phase 10](phase-10.md) is implemented in the 0.1.1 test build. Phases 11–18 remain proposed. The [priority features](#priority-features) and [additional features](#additional-features) below share these phase numbers.
 
 | Phase | Deliverable | Starting point |
 |---|---|---|
@@ -291,7 +291,7 @@ OMNID is a Windows-first Electron and Chromium browser with an original interfac
 
 ### Priority features
 
-All 14 items are pending. High and medium priorities describe planned capabilities. Advanced items require evidence that they work safely on Windows before scheduling implementation. Opera GX names identify reference features. OMNID will use its own interface, assets and names.
+The three Phase 10 items are implemented in the test build. The other 11 items remain pending. Advanced items require evidence that they work safely on Windows before scheduling implementation. Opera GX names identify reference features. OMNID uses its own interface, assets and names.
 
 #### High priority
 
@@ -326,7 +326,7 @@ All 14 items are pending. High and medium priorities describe planned capabiliti
 
 ### Additional features
 
-These features are also pending. The network limiter and device sharing require the corresponding feasibility checks in Phases 16 and 18. Existing quick links and manual tab suspension remain available independently.
+Vertical tabs and tab emoji are implemented in the Phase 10 test build. The remaining features are pending. The network limiter and device sharing require the corresponding feasibility checks in Phases 16 and 18. Existing quick links and manual tab suspension remain available independently.
 
 | Phase | Feature | Acceptance check |
 |---|---|---|

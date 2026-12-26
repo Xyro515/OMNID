@@ -63,13 +63,13 @@ test('only the local main frame receives the preload bridge, with no Electron ev
   const bridge = load(true, 'file:')
   assert.deepEqual(Object.keys(bridge).sort(), [
     'command', 'engineVersion', 'onDownloads', 'onFocusAddress', 'onLibrary',
-    'onResources', 'onSettings', 'subscribe',
+    'onOrganizer', 'onResources', 'onSettings', 'subscribe',
   ])
   assert.deepEqual(await bridge.command('get'), ['command', 'get', undefined])
   for (const [method, channel, args] of [
     ['subscribe', 'state', [{ active: 'one' }]], ['onLibrary', 'library-open', ['history']],
     ['onFocusAddress', 'focus-address', []], ['onDownloads', 'downloads-changed', []],
-    ['onResources', 'resources-open', []], ['onSettings', 'settings-open', []],
+    ['onOrganizer', 'organizer-open', []], ['onResources', 'resources-open', []], ['onSettings', 'settings-open', []],
   ]) {
     let received
     bridge[method]((...values) => { received = values })

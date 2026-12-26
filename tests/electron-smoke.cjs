@@ -18,9 +18,28 @@ async function run() {
   const appearance = process.argv.includes('--appearance')
   const benchmark = process.argv.includes('--benchmark')
   const resources = process.argv.includes('--resources')
+  const organization = process.argv.includes('--organization')
   const security = process.argv.includes('--security')
+  const iconServer = organization && http.createServer((req, res) => {
+    if (req.url !== '/icon.png') return res.writeHead(404).end()
+    res.writeHead(200, { 'Content-Type': 'image/png' })
+    res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJklEQVR4nO3NsQkAAAjAsP7/tF7hIASyp6ZbAoFAIBAIBAKB4EuwNof8LkGrxSIAAAAASUVORK5CYII=', 'base64'))
+  })
+  let iconOrigin
   let offline = true
   const server = http.createServer((req, res) => {
+    if (organization) {
+      if (req.url === '/logo.svg') {
+        res.writeHead(200, { 'Content-Type': 'image/svg+xml' })
+        return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#ff0000"/></svg>')
+      }
+      if (req.url === '/favicon.ico') return res.writeHead(404).end()
+      if (req.url === '/two') res.setHeader('Content-Security-Policy', 'img-src ' + iconOrigin)
+      res.writeHead(200, { 'Content-Type': 'text/html' })
+      const icon = req.url === '/two' ? iconOrigin + '/icon.png' : '/logo.svg'
+      const title = req.url === '/updated' ? 'Updated title' : 'Same title'
+      return res.end('<title>' + title + '</title>' + (req.url === '/plain' ? '' : '<link rel="icon" href="' + icon + '">'))
+    }
     if (security && req.url === '/frame-host') {
       res.writeHead(200, {
         'Content-Type': 'text/html',
@@ -63,12 +82,20 @@ async function run() {
     res.end('<!doctype html><title>' + title + '</title><p>Local test page</p>')
   })
   try {
+    if (iconServer) {
+      await new Promise((resolve, reject) => {
+        iconServer.once('error', reject)
+        iconServer.listen(0, '127.0.0.1', resolve)
+      })
+      iconOrigin = 'http://127.0.0.1:' + iconServer.address().port
+    }
     await new Promise((resolve, reject) => {
       server.once('error', reject)
       server.listen(0, '127.0.0.1', resolve)
     })
     const origin = 'http://127.0.0.1:' + server.address().port
     const [driver, ...steps] = benchmark ? ['benchmark-driver.cjs', 'measure', 'lazy-restore']
+      : organization ? ['phase10-driver.cjs', 'organize', 'restore-groups']
       : security ? ['phase08-driver.cjs', 'security']
       : resources ? ['phase07-driver.cjs', 'resources', 'restore-resources']
       : appearance ? ['phase06-driver.cjs', 'customize', 'restore-appearance']
@@ -80,7 +107,8 @@ async function run() {
     for (const step of steps) {
       const child = spawn(electron, [
         '--user-data-dir=' + profile, '--disable-background-networking',
-        path.join(__dirname, driver), '--', ...(benchmark ? [String(Date.now())] : []), origin, step, profile
+        path.join(__dirname, driver), '--', ...(benchmark ? [String(Date.now())] : []),
+        ...(organization ? [iconOrigin] : []), origin, step, profile
       ], { windowsHide: true, stdio: 'inherit' })
       const timer = setTimeout(() => child.kill(), benchmark ? 150000 : 45000)
       let interrupted = false
@@ -106,6 +134,10 @@ async function run() {
       }
     }
   } finally {
+    if (iconServer) {
+      iconServer.close()
+      iconServer.closeAllConnections()
+    }
     server.close()
     server.closeAllConnections()
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 })

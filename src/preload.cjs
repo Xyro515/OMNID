@@ -13,6 +13,7 @@ if (process.isMainFrame && location.protocol === 'file:') {
     onLibrary: listener => { ipcRenderer.on('library-open', (_event, section) => listener(section)); },
     onDownloads: listener => { ipcRenderer.on('downloads-changed', () => listener()); },
     onSettings: listener => { ipcRenderer.on('settings-open', () => listener()); },
+    onOrganizer: listener => { ipcRenderer.on('organizer-open', () => listener()); },
     onResources: listener => { ipcRenderer.on('resources-open', () => listener()); },
     engineVersion: process.versions.chrome,
   });

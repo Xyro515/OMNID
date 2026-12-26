@@ -6,8 +6,9 @@ const { spawnSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { test } = require('node:test');
-const { newTab, newWorkspace, snapshot } = require('../src/core.cjs');
+const { canRun, newTab, newWorkspace, snapshot } = require('../src/core.cjs');
 const { createLibrary, librarySchema } = require('../src/library-store.cjs');
+const { normalize, organize } = require('../src/organization.cjs');
 
 const defaultAppearance = {
   theme: 'graphite', accent: 'rose', wallpaper: 'twilight', clock: '24h',
@@ -136,6 +137,93 @@ test('a fresh profile can reopen its first committed state after an unclean exit
   } finally {
     clean.close(true);
   }
+});
+
+test('workspace organization survives restart with valid groups, emoji, order and selection', t => {
+  const directory = profile(t);
+  const store = openStore(directory, freshState);
+  const [workspace, other] = store.state.workspaces;
+  const [first, loose, last, pinned] = [workspace.tabs[0], newTab(), newTab(), { ...newTab(), pinned: true }];
+  const group = { id: randomUUID(), name: 'Reading', color: 'teal', collapsed: true, tabIds: [first.id, last.id] };
+  const expected = {
+    ...workspace, tabs: [pinned, first, last, loose], active: last.id,
+    groups: [group], emoji: { [last.id]: '👩🏽‍💻', [pinned.id]: '📌' }, vertical: true,
+  };
+  const candidate = {
+    ...expected, tabs: [pinned, first, loose, last],
+    groups: [{ ...group, name: ' Reading ', tabIds: [last.id, pinned.id, first.id, other.active, last.id], extra: true },
+      { ...group, id: randomUUID(), tabIds: [other.active] }],
+    emoji: { ...expected.emoji, [other.active]: '🧪', [first.id]: 'text' },
+  };
+  try {
+    store.save({ ...store.state, workspaces: [candidate, other] });
+  } finally {
+    store.close(true);
+  }
+
+  const reopened = openStore(directory, assert.fail);
+  try {
+    assert.deepEqual(reopened.state.workspaces, [expected, other]);
+  } finally {
+    reopened.close(true);
+  }
+});
+
+test('organization commands keep the active tab, move whole groups and validate scoped targets', () => {
+  const state = freshState();
+  const [workspace, other] = state.workspaces;
+  const [first, member, loose, pinned] = [workspace.tabs[0], newTab(), newTab(), { ...newTab(), pinned: true }];
+  const initial = { ...workspace, tabs: [pinned, first, loose, member], active: member.id };
+  let current = initial;
+  function run(action, fields) {
+    const arg = { workspaceId: workspace.id, action, ...fields };
+    assert.equal(canRun({ ...state, workspaces: [current, other] }, 'organize', arg), true, action);
+    current = organize(current, arg);
+    assert.equal(current.active, member.id);
+    for (const tab of current.tabs) assert.equal(tab, initial.tabs.find(candidate => candidate.id === tab.id));
+  }
+  function reject(action, fields) {
+    const arg = { workspaceId: workspace.id, action, ...fields };
+    assert.equal(canRun({ ...state, workspaces: [current, other] }, 'organize', arg), false, action);
+    assert.equal(organize(current, arg), null);
+  }
+  const create = { id: first.id, name: ' Reading ', color: 'blue' };
+  reject('create', { ...create, id: pinned.id });
+  reject('create', { ...create, color: 'lime' });
+  reject('create', { ...create, name: 'Bad\u202eName' });
+  reject('create', { ...create, workspaceId: other.id });
+  reject('vertical', { value: true, extra: true });
+  run('create', create);
+  const [{ id }] = current.groups;
+  assert.deepEqual(organize(initial, { action: 'create', workspaceId: workspace.id, ...create }), current);
+  reject('create', create);
+  reject('shift', { id, delta: -1 });
+  run('add', { id: member.id, groupId: id });
+  reject('add', { id: pinned.id, groupId: id });
+  reject('emoji', { id: other.active, value: '🧪' });
+  reject('emoji', { id: member.id, value: '🚀🍎' });
+  assert.deepEqual(current.tabs, [pinned, first, member, loose]);
+  run('edit', { id, name: 'Notes', color: 'amber' });
+  run('collapse', { id });
+  run('vertical', { value: true });
+  run('emoji', { id: member.id, value: '👩🏽‍💻' });
+  run('create', { id: loose.id, name: 'Planning', color: 'rose' });
+  run('shift', { id, delta: 1 });
+  assert.deepEqual(current.tabs, [pinned, loose, first, member]);
+  assert.deepEqual(current.groups[1], { id, name: 'Notes', color: 'amber', collapsed: true, tabIds: [first.id, member.id] });
+  const rebuilt = normalize({ ...current, tabs: [pinned, loose, { ...first, pinned: true }] });
+  assert.deepEqual(rebuilt.groups, [current.groups[0]]);
+  assert.deepEqual(rebuilt.emoji, {});
+  run('remove', { id: loose.id });
+  run('ungroup', { id });
+  run('emoji', { id: member.id, value: '' });
+  run('vertical', { value: false });
+  assert.deepEqual(current.groups, []);
+  assert.deepEqual(current.emoji, {});
+  assert.equal(current.vertical, false);
+  assert.deepEqual(current.tabs, [pinned, loose, first, member]);
+  assert.equal(initial.groups, undefined);
+  assert.deepEqual(initial.tabs, [pinned, first, loose, member]);
 });
 
 test('appearance saves independently from workspace snapshots and survives restart after a failed save', t => {
@@ -555,7 +643,7 @@ test('upgrades installed and staged version one profiles without changing worksp
         upgraded.close(true);
       }
       inspect(directory, db => {
-        assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+        assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
         assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
       });
       assert.deepEqual(fs.readdirSync(directory).sort(), ['workspaces.json', 'workspaces.sqlite', 'workspaces.sqlite.cutover']);
@@ -618,12 +706,59 @@ test('version two migration preserves populated workspace library and restore da
         upgraded.close(true);
       }
       inspect(directory, db => {
-        assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+        assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
         assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
       });
       assert.deepEqual(fs.readdirSync(directory).sort(), ['workspaces.sqlite', 'workspaces.sqlite.cutover']);
     });
   }
+});
+
+test('a version three upgrade is atomic and preserves custom appearance and workspace data', t => {
+  const directory = profile(t);
+  const store = openStore(directory, freshState);
+  const state = { ...store.state, searchEngine: 'bing' };
+  const appearance = { ...defaultAppearance, theme: 'plum', accent: 'amber', quickLinks: false };
+  const bounds = { x: 1, y: 2, width: 900, height: 700, maximized: false };
+  let bookmark;
+  try {
+    store.save(state);
+    store.saveAppearance(appearance);
+    store.saveWindow(bounds);
+    bookmark = store.library.bookmark(state.active, 'https://example.test/', 'Reading');
+  } finally {
+    store.close(true);
+  }
+  inspect(directory, db => db.exec('BEGIN; DROP TABLE tab_organization; PRAGMA user_version = 3; COMMIT;'));
+
+  const filename = path.join(directory, 'workspaces.sqlite');
+  const before = fs.readFileSync(filename);
+  const exec = DatabaseSync.prototype.exec;
+  const failCommit = t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+    if (sql === 'COMMIT') throw new Error('Simulated version three upgrade failure');
+    return exec.call(this, sql);
+  });
+  try {
+    assert.throws(() => openStore(directory, assert.fail), /Simulated version three upgrade failure/);
+  } finally {
+    failCommit.mock.restore();
+  }
+  assert.deepEqual(fs.readFileSync(filename), before);
+
+  const upgraded = openStore(directory, assert.fail);
+  try {
+    assert.deepEqual(upgraded.state, state);
+    assert.deepEqual(upgraded.appearance, appearance);
+    assert.deepEqual(upgraded.windowState, bounds);
+    assert.deepEqual(upgraded.library.list(state.active, 'bookmarks', 0, 1), [bookmark]);
+    assert.equal(upgraded.unclean, false);
+  } finally {
+    upgraded.close(true);
+  }
+  inspect(directory, db => {
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  });
 });
 
 test('an invalid version one profile is untouched and a failed upgrade rolls back its new schema', t => {

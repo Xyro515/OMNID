@@ -1,5 +1,6 @@
 const { randomUUID } = require('node:crypto');
 const { parseAppearance } = require('./appearance.cjs');
+const { normalize, organize } = require('./organization.cjs');
 
 const blankURL = 'about:blank';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -119,21 +120,29 @@ function mapTabs(state, transform) {
   return {
     active: state.active,
     searchEngine: searchEngines.has(state.searchEngine) ? state.searchEngine : 'google',
-    workspaces: state.workspaces.map(({ id, name, color, label, archived, deleting, active, tabs }, index) => ({
-      id, name, active,
-      color: workspaceColors.includes(color) ? color : workspaceColors[index % workspaceColors.length],
-      ...(workspaceLabel(label) && label.trim() ? { label: label.trim() } : {}),
-      archived: archived === true || deleting === true,
-      deleting: deleting === true,
-      tabs: tabs.map(tab => {
+    workspaces: state.workspaces.map((workspace, index) => {
+      const { id, name, color, label, archived, deleting, active } = workspace;
+      const mappedTabs = workspace.tabs.map(tab => {
         const safe = pageURL(tab.url);
         const mapped = !safe || safe === blankURL
           ? { id: tab.id, url: blankURL, title: 'New tab' }
           : transform(tab, new URL(safe));
         if (tab.pinned === true) mapped.pinned = true;
         return mapped;
-      }),
-    })),
+      });
+      const { groups, emoji, vertical, tabs } = normalize({ ...workspace, tabs: mappedTabs });
+      return {
+        id, name, active,
+        color: workspaceColors.includes(color) ? color : workspaceColors[index % workspaceColors.length],
+        ...(workspaceLabel(label) && label.trim() ? { label: label.trim() } : {}),
+        archived: archived === true || deleting === true,
+        deleting: deleting === true,
+        tabs,
+        ...(groups?.length ? { groups } : {}),
+        ...(emoji && Object.keys(emoji).length ? { emoji } : {}),
+        ...(vertical ? { vertical } : {}),
+      };
+    }),
   };
 }
 
@@ -172,9 +181,6 @@ function restore(value, storage) {
   if (!firstUsable) return null;
   if (!usableWorkspace(state.workspaces.find(workspace => workspace.id === state.active))) {
     state.active = firstUsable.id;
-  }
-  for (const workspace of state.workspaces) {
-    workspace.tabs.sort((first, second) => Number(Boolean(second.pinned)) - Number(Boolean(first.pinned)));
   }
   return state;
 }
@@ -225,6 +231,8 @@ function canRun(state, command, arg) {
   }
   const validId = id => typeof id === 'string' && uuid.test(id);
   switch (command) {
+    case 'organize':
+      return organize(workspace, arg) !== null;
     case 'resources':
       return scoped();
     case 'suspendTab':

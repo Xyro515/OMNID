@@ -1,0 +1,72 @@
+#organize-tabs { margin: 0 4px 3px; }
+#end-split { width: auto; padding: 0 9px; color: var(--accent-text); margin-bottom: 3px; }
+.tab canvas, #org-results canvas, #org-results img { flex: none; width: 16px; height: 16px; }
+.tab.pinned canvas + span:empty { display: none; }
+.tab.pinned .choose:has(canvas) { justify-content: center; gap: 3px; padding: 0; }
+.tab[data-group] { border-bottom: 2px solid var(--group); }
+[data-group=rose] { --group: #ff829e; }
+[data-group=teal] { --group: #69dfc1; }
+[data-group=violet] { --group: #c2a6ff; }
+[data-group=blue] { --group: #88c9ff; }
+[data-group=amber] { --group: #ffd381; }
+.island {
+  align-self: center; min-width: 58px; width: auto; max-width: 155px; padding: 0 10px; height: 28px;
+  color: var(--group); background: color-mix(in srgb, var(--group) 13%, var(--bg)); font-size: 12px;
+}
+.island span, #org-owner, #org-selected, #org-results span, #org-results small {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+:root { --strip: 0px; }
+:root[data-vertical] { --strip: 210px; }
+@media(max-width:800px) { :root[data-vertical] { --strip: 144px; } }
+[data-vertical] main { left: calc(var(--rail) + var(--strip)); }
+[data-vertical] #tab-list {
+  position: fixed; inset: var(--chrome) auto 0 var(--rail); width: var(--strip);
+  flex-direction: column; padding: 6px; overflow: hidden auto; background: var(--rail-bg);
+  border-right: 1px solid var(--line);
+}
+[data-vertical] #tab-list .tab { width: 100%; flex: none; min-width: 0; border-radius: 8px; }
+[data-vertical] .island { align-self: stretch; max-width: 100%; justify-content: flex-start; }
+[data-vertical] .tab[data-drop]::after { left: 0; right: 0; width: auto; height: 3px; }
+[data-vertical] .tab[data-drop=before]::after { top: 0; }
+[data-vertical] .tab[data-drop=after]::after { top: auto; bottom: 0; }
+#divider {
+  position: fixed; top: var(--chrome); bottom: 0; z-index: 2; width: 12px; cursor: col-resize;
+  left: calc(var(--rail) + var(--strip) + (100vw - var(--rail) - var(--strip) - 12px) * var(--ratio));
+  background: var(--panel); touch-action: none;
+}
+#divider::after { content: ''; position: absolute; inset: 43% 4px; border-radius: 4px; background: var(--muted); }
+#divider:focus-visible, #divider:hover { background: var(--accent); outline: none; }
+#organizer {
+  inset: 42px 0 0; width: min(650px, 94vw); max-height: calc(100vh - 68px); padding: 18px;
+  color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
+  box-shadow: 0 22px 80px #0008; -webkit-app-region: no-drag; overflow: auto;
+}
+#organizer::backdrop { background: #05050bc4; }
+.org-heading, .org-line, #org-results > div { display: flex; align-items: center; gap: 8px; }
+.org-heading h2 { font-size: 18px; margin: 0; white-space: nowrap; }
+#org-owner { flex: 1; color: var(--muted); }
+#organizer button:not(#org-close) { width: auto; padding: 0 10px; background: var(--raised); }
+#organizer button:not(#org-close):hover { background: var(--border); }
+#organizer #org-form .primary { color: var(--accent-ink); background: var(--accent); }
+#organizer input, #organizer select {
+  height: 35px; padding: 0 10px; border-radius: 8px; background: var(--field); border: 1px solid var(--border);
+}
+#tab-search { width: 100%; margin: 12px 0; }
+#org-results { max-height: clamp(82px, 30vh, 260px); overflow-y: auto; }
+#org-results > div { padding: 3px; border-radius: 10px; }
+#org-results .editing { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+#organizer #org-results button:first-child { background: transparent; gap: 10px; min-width: 0; flex: 1; text-align: left; }
+#org-results span { flex: 1; }
+#org-results small { color: var(--muted); max-width: 40%; }
+#org-tools { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+#org-selected { display: block; }
+.org-line { margin-top: 9px; flex-wrap: wrap; }
+.org-line select { max-width: 150px; }
+#org-split { margin-left: auto; }
+#org-status:not(:empty) { color: #ff98ad; margin-top: 8px; }
+@media(max-height:510px) {
+  #organizer { padding: 10px; }
+  #tab-search, #org-tools, .org-line { margin: 5px 0; }
+  #org-results { max-height: 82px; }
+}

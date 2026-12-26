@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="library.css">
   <link rel="stylesheet" href="settings.css">
   <link rel="stylesheet" href="resources.css">
+  <link rel="stylesheet" href="organizer.css">
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -69,6 +70,8 @@
   <header>
     <div id="tabs">
       <div id="tab-list" role="tablist" aria-label="Open tabs"></div>
+      <button id="organize-tabs" aria-haspopup="dialog" title="Search and organize tabs (Ctrl+Shift+A)" aria-label="Search and organize tabs"><svg><use href="#search"/></svg></button>
+      <button id="end-split" hidden>End split</button>
       <button id="new-tab" aria-label="New tab" title="New tab (Ctrl+T)"><svg><use href="#plus"/></svg></button>
     </div>
     <form id="nav" aria-label="Navigation">
@@ -409,6 +412,36 @@
     </div>
   </dialog>
   <script src="resources.js"></script>
+  <div id="divider" hidden role="separator" tabindex="0" aria-label="Resize split panes" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75"></div>
+  <dialog id="organizer" aria-labelledby="organizer-title">
+    <div class="org-heading">
+      <h2 id="organizer-title">Open tabs</h2>
+      <span id="org-owner"></span>
+      <button id="org-layout"></button>
+      <button id="org-close" aria-label="Close tab organizer"><svg><use href="#cross"/></svg></button>
+    </div>
+    <input id="tab-search" type="search" placeholder="Search by title or address" aria-label="Search open tabs" autocomplete="off">
+    <div id="org-results" aria-label="Matching tabs"></div>
+    <div id="org-tools">
+      <strong id="org-selected"></strong>
+      <div class="org-line">
+        <label>Emoji <select id="org-emoji" aria-label="Tab emoji"></select></label>
+        <label>Group <select id="org-group" aria-label="Tab group"></select></label>
+        <button id="org-split"></button>
+      </div>
+      <form class="org-line" id="org-form">
+        <input id="org-name" maxlength="32" placeholder="New group name" aria-label="Group name" required>
+        <select id="org-color" aria-label="Group color"></select>
+        <button id="org-save" class="primary"></button>
+      </form>
+      <div class="org-line" id="org-actions">
+        <button id="org-earlier">Move earlier</button><button id="org-later">Move later</button>
+        <button id="org-collapse"></button><button id="org-ungroup">Ungroup</button>
+      </div>
+    </div>
+    <div id="org-status" role="status"></div>
+  </dialog>
+  <script src="organizer.js"></script>
   <script src="ui.js"></script>
 </body>
 </html>

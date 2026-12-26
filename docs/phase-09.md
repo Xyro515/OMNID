@@ -9,7 +9,7 @@ Run these commands in the repository root on Windows x64 with the locked Electro
 | Command | Result |
 | --- | --- |
 | `npm.cmd run test:installer` | Tests synthetic MSI files, version ordering, update consent and release output recovery. |
-| `npm.cmd run build:windows` | Writes `dist/OMNID-0.1.0-x64-unsigned.msi` and its `.sha256` file for the current package version. |
+| `npm.cmd run build:windows` | Writes `dist/OMNID-<version>-x64-unsigned.msi` and its `.sha256` file for the current package version. |
 | `npm.cmd run test:package` | Checks the digest, reads the MSI database, extracts the embedded cabinet and compares the files to the checkout. It starts the extracted browser four times with a disposable profile and a loopback page. |
 | `npm.cmd run test:regression` | Runs the Node suite, four renderer configurations and nine Electron suites. Run the full package check separately after building. |
 

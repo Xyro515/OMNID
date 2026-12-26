@@ -117,7 +117,12 @@ function sendToShell(channel, ...args) {
 
 function publish(persist = false) {
   if (persist) trySave(state);
-  sendToShell('state', state);
+  if (split && !validPair(currentWorkspace())) {
+    split = undefined;
+    attach(visible);
+    layout();
+  }
+  sendToShell('state', shellState());
 }
 
 function currentWorkspace() {
@@ -158,7 +163,14 @@ function bindShortcuts(contents) {
     const ctrl = input.control && !input.alt;
     const alt = input.alt && !input.control && !input.shift;
     let action;
-    if (ctrl && key === 'tab') {
+    if (ctrl && input.shift && key === 'a') {
+      action = () => { win.webContents.focus(); sendToShell('organizer-open'); };
+    } else if (plain && key === 'f6' && companion) {
+      action = () => {
+        const id = split.ids.find(id => id !== workspace.active);
+        if (perform('select', id)) visible.webContents.focus();
+      };
+    } else if (ctrl && key === 'tab') {
       const step = input.shift ? -1 : 1;
       const count = workspace.tabs.length;
       action = () => perform('select', workspace.tabs[(index + step + count) % count].id);
@@ -333,6 +345,12 @@ function tabView(workspace, tab) {
   contents.on('media-paused', () => { activity.playing = Math.max(0, activity.playing - 1); });
   protect(contents, workspace, partition);
   bindShortcuts(contents);
+  trackIcon(contents, tab, isLive, publish);
+  contents.on('focus', () => {
+    if (!managing && companion === view && isLive() && workspace === currentWorkspace()) {
+      if (!perform('select', tab.id)) visible?.webContents.focus();
+    }
+  });
   const paused = tab.error === 'interrupted' || tab.error === 'crashed';
   const restored = restoredTabs.delete(tab);
   let resuming = tab.suspended === true && !paused;
@@ -448,10 +466,51 @@ function updateHistory(tab, contents) {
   tab.canGoForward = contents.navigationHistory.canGoForward();
 }
 
+const { organize, normalize } = require('./organization.cjs');
+const { trackIcon } = require('./favicon.cjs');
+
+let split;
+let companion;
+
+function validPair(workspace) {
+  return split?.workspaceId === workspace.id && split.ids.includes(workspace.active) &&
+    split.ids.every(id => workspace.tabs.some(tab => tab.id === id && !tab.error &&
+      tab.url !== 'about:blank' && !suspensionClosing.has(views.get(id))));
+}
+
+function shellState() {
+  return { ...state, split: validPair(currentWorkspace()) ? split : null };
+}
+
+function splitCommand(workspace, arg) {
+  if (!arg || arg.workspaceId !== workspace.id || workspaceChanges.has(workspace.id)) return false;
+  const keys = Object.keys(arg).sort().join(',');
+  if (keys === 'id,workspaceId') {
+    if (arg.id === null) split = undefined;
+    else {
+      if (arg.id === workspace.active) return false;
+      const prior = split;
+      split = { workspaceId: workspace.id, ids: [workspace.active, arg.id], ratio: 50 };
+      if (!validPair(workspace)) { split = prior; return false; }
+    }
+  } else if (keys === 'ratio,workspaceId' && validPair(workspace) &&
+    Number.isInteger(arg.ratio) && arg.ratio >= 25 && arg.ratio <= 75) {
+    split.ratio = arg.ratio;
+  } else return false;
+  show();
+  return true;
+}
+
 function layout() {
   if (!visible) return;
   const [width, height] = win.getContentSize();
-  visible.setBounds({ x: 68, y: 98, width: Math.max(0, width - 68), height: Math.max(0, height - 98) });
+  const workspace = currentWorkspace();
+  const x = workspace.vertical ? (width <= 800 ? 212 : 278) : 68;
+  const bounds = { x, y: 98, width: Math.max(0, width - x), height: Math.max(0, height - 98) };
+  if (!companion || !validPair(workspace)) return visible.setBounds(bounds);
+  const left = Math.round((bounds.width - 12) * split.ratio / 100);
+  views.get(split.ids[0]).setBounds({ ...bounds, width: left });
+  views.get(split.ids[1]).setBounds({ ...bounds, x: x + left + 12, width: bounds.width - left - 12 });
 }
 
 function activeTab(workspace) {
@@ -463,12 +522,13 @@ function activeView(workspace) {
   if (!suspensionClosing.has(view)) return view;
 }
 
-function attach(view) {
-  if (visible !== view) {
-    if (visible) win.contentView.removeChildView(visible);
-    if (view) win.contentView.addChildView(view);
-    visible = view;
-  }
+function attach(view, other) {
+  const previous = [visible, companion];
+  const next = [view, other];
+  visible = view;
+  companion = other;
+  for (const old of previous) if (old && !next.includes(old)) win.contentView.removeChildView(old);
+  for (const page of next) if (page && !previous.includes(page)) win.contentView.addChildView(page);
 }
 
 function focusProviderTab(tab) {
@@ -490,7 +550,10 @@ function show() {
   const workspace = currentWorkspace();
   const tab = activeTab(workspace);
   if (providerFocus?.tabId !== tab.id) providerFocus = undefined;
-  attach(managing ? undefined : activeView(workspace));
+  if (!validPair(workspace)) split = undefined;
+  const other = split && workspace.tabs.find(t => split.ids.includes(t.id) && t !== tab);
+  if (managing) attach(undefined);
+  else attach(activeView(workspace), other ? tabView(workspace, other) : undefined);
   layout();
   focusProviderTab(tab);
   publish();
@@ -500,7 +563,10 @@ function releaseTabView(id) {
   if (providerFocus?.tabId === id) providerFocus = undefined;
   const view = views.get(id);
   views.delete(id);
-  if (view && visible === view) attach(undefined);
+  if (view && (visible === view || companion === view)) {
+    split = undefined;
+    attach(visible === view ? undefined : visible);
+  }
   return view;
 }
 
@@ -517,7 +583,7 @@ function tabResourceState(workspace, tab, view, downloading) {
   if (tab.loading || (live && contents.isLoading())) return { status: 'loading', reason: 'Page is loading' };
   if (tab.url === 'about:blank') return { status: 'blank', reason: 'Blank tab' };
   if (!live) return { status: 'unloaded', reason: 'Select to load' };
-  if (tab.id === workspace.active) return { status: 'active', reason: 'Selected tab' };
+  if (tab.id === workspace.active || split?.ids.includes(tab.id)) return { status: 'active', reason: 'Selected tab' };
 
   let reason = null;
   if (tab.pinned) reason = 'Pinned tab';
@@ -780,7 +846,7 @@ function changeTab(workspace, name, arg) {
       break;
     }
   }
-  if (!commitWorkspace(workspace, next)) return false;
+  if (!commitWorkspace(workspace, normalize(next))) return false;
   if (name === 'pin') {
     // Keep the tab object captured by its live navigation handlers.
     if (source.pinned) delete source.pinned;
@@ -844,12 +910,19 @@ function libraryAction(workspace, name, arg) {
 }
 
 function perform(name, arg) {
+  if (name === 'split') return splitCommand(currentWorkspace(), arg);
   if (!canRun(state, name, arg)) return false;
 
   const workspace = currentWorkspace();
   switch (name) {
     case 'get':
-      return { ...state, build: updater.info() };
+      return { ...shellState(), build: updater.info() };
+    case 'organize': {
+      const next = organize(workspace, arg);
+      if (!next || workspaceChanges.has(workspace.id) || !commitWorkspace(workspace, next)) return false;
+      show();
+      return true;
+    }
     case 'chooseUpdate':
       return managing && updater.choose(win);
     case 'resources':
@@ -930,8 +1003,9 @@ function perform(name, arg) {
       const tab = { ...newTab(), url, title: tabTitle(url) };
       // The source workspace's earlier address stays in that workspace.
       if (previousURLs.has(source)) previousURLs.set(tab, 'about:blank');
-      const remaining = { ...workspace, tabs: [...workspace.tabs] };
-      removeTab(remaining, source.id);
+      const copy = { ...workspace, tabs: [...workspace.tabs] };
+      removeTab(copy, source.id);
+      const remaining = normalize(copy);
       const destination = { ...target, tabs: [...target.tabs, tab], active: tab.id };
       const workspaces = state.workspaces.map(candidate => {
         if (candidate === workspace) return remaining;

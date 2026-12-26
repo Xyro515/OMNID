@@ -12,7 +12,7 @@ const markerName = 'workspaces.sqlite.cutover';
 const reservationName = 'workspaces.sqlite.pending';
 const stagePrefix = '.workspaces-sqlite-';
 const applicationID = 0x49425753;
-const schemaVersion = 3;
+const schemaVersion = 4;
 const workspaceSchema = [
   `CREATE TABLE workspaces (
     id TEXT PRIMARY KEY COLLATE NOCASE,
@@ -61,8 +61,13 @@ const themesSchema = `CREATE TABLE themes (
   density TEXT NOT NULL CHECK (density IN ('comfortable', 'compact'))
 ) STRICT`;
 const versionTwoSchema = [...workspaceSchema, ...librarySchema];
-const schema = [...versionTwoSchema, themesSchema];
-const schemas = new Map([[1, workspaceSchema], [2, versionTwoSchema], [3, schema]]);
+const versionThreeSchema = [...versionTwoSchema, themesSchema];
+const organizationSchema = `CREATE TABLE tab_organization (
+  workspace_id TEXT PRIMARY KEY COLLATE NOCASE REFERENCES workspaces (id),
+  settings TEXT NOT NULL
+) STRICT`;
+const schema = [...versionThreeSchema, organizationSchema];
+const schemas = new Map([[1, workspaceSchema], [2, versionTwoSchema], [3, versionThreeSchema], [4, schema]]);
 
 function appearanceValues({ theme, accent, wallpaper, clock, quickLinks, reduceMotion, density }) {
   return [theme, accent, wallpaper, clock, Number(quickLinks), Number(reduceMotion), density];
@@ -172,15 +177,18 @@ function prepareState(value, storage, previousPaths = new Map()) {
 
 function writeState(db, state) {
   purgeRemovedWorkspaces(db, state.workspaces);
-  db.exec('DELETE FROM tabs; DELETE FROM workspaces');
+  db.exec('DELETE FROM tab_organization; DELETE FROM tabs; DELETE FROM workspaces');
   const insertWorkspace = db.prepare('INSERT INTO workspaces VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
   const insertTab = db.prepare('INSERT INTO tabs VALUES (?, ?, ?, ?, ?, ?)');
+  const insertOrganization = db.prepare('INSERT INTO tab_organization VALUES (?, ?)');
   state.workspaces.forEach((workspace, position) => {
     insertWorkspace.run(workspace.id, position, workspace.name, workspace.color, workspace.label ?? null,
       Number(workspace.archived), Number(workspace.deleting), workspace.active);
     workspace.tabs.forEach((tab, tabPosition) => {
       insertTab.run(tab.id, workspace.id, tabPosition, Number(Boolean(tab.pinned)), tab.url, tab.pathCiphertext ?? null);
     });
+    const { groups, emoji, vertical } = workspace;
+    if (groups || emoji || vertical) insertOrganization.run(workspace.id, JSON.stringify({ groups, emoji, vertical }));
   });
   db.prepare("UPDATE preferences SET value = ? WHERE key = 'searchEngine'").run(state.searchEngine);
   db.prepare('UPDATE restore_state SET active_workspace_id = ? WHERE id = 1').run(state.active);
@@ -200,6 +208,21 @@ function readWindow(row) {
   return validateWindow({ x, y, width, height, maximized: Boolean(flag) });
 }
 
+function readOrganization(db, byWorkspace) {
+  for (const { workspace_id: id, settings } of db.prepare('SELECT * FROM tab_organization').iterate()) {
+    const workspace = byWorkspace.get(id);
+    const metadata = JSON.parse(settings);
+    if (!workspace || !metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+      throw new Error('Invalid tab organization metadata');
+    }
+    const keys = Object.keys(metadata);
+    if (!keys.length || keys.some(key => !['groups', 'emoji', 'vertical'].includes(key))) {
+      throw new Error('Invalid tab organization metadata');
+    }
+    Object.assign(workspace, metadata);
+  }
+}
+
 function readState(db) {
   const version = db.prepare('PRAGMA user_version').get().user_version;
   const expectedSchema = schemas.get(version);
@@ -213,7 +236,7 @@ function readState(db) {
     throw new Error('Invalid workspace database');
   }
   if (version >= 2) validateLibraryOwners(db);
-  const appearance = version === schemaVersion ? readAppearance(db) : defaultAppearance;
+  const appearance = version >= 3 ? readAppearance(db) : defaultAppearance;
 
   const row = db.prepare('SELECT * FROM restore_state WHERE id = 1').get();
   const preferences = db.prepare("SELECT value FROM preferences WHERE key = 'searchEngine'").get();
@@ -249,6 +272,7 @@ function readState(db) {
       ...(item.pinned ? { pinned: true } : {}) });
   }
 
+  if (version >= 4) readOrganization(db, byWorkspace);
   if (!isDeepStrictEqual(restore(saved), saved)) throw new Error('Invalid workspace metadata');
   for (const { tabs } of saved.workspaces) {
     for (const tab of tabs) {
@@ -411,9 +435,12 @@ function openStore(profileDirectory, freshState, pathStorage) {
     let currentAppearance = appearance;
     transaction(db, () => {
       if (version === 1) db.exec(librarySchema.join(';'));
-      if (version < schemaVersion) {
+      if (version < 3) {
         db.exec(themesSchema);
         seedAppearance(db);
+      }
+      if (version < 4) {
+        db.exec(organizationSchema);
         db.exec(`PRAGMA user_version = ${schemaVersion}`);
       }
       db.exec(`UPDATE downloads SET status = 'interrupted' WHERE status = 'progressing';

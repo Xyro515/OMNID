@@ -1,5 +1,9 @@
 # OMNID Web Browser
 
+[Phase 10](docs/phase-10.md) adds **Ctrl+Shift+A** to find and organize tabs in your workspace. Group tabs, add emoji, switch to a vertical strip or compare two pages side by side. Press **F6** to switch panes. Regular and pinned tabs show the site's favicon when available.
+
+**Profile upgrade** — OMNID 0.1.1 upgrades saved profiles to SQLite schema v4. Older builds cannot read that schema. Keep a closed-profile backup if you plan to downgrade.
+
 [Phase 09](docs/phase-09.md) adds a per-user Windows x64 MSI and local update checks in **Settings → About**. The current build is unsigned and for testing only. Use `npm.cmd run build:windows` followed by `npm.cmd run test:package` to build and test without installing.
 
 Run `npm.cmd start` from the project directory to open OMNID on Windows. A fresh profile starts with **Personal** and **Work**. Each workspace has its own tabs, cookies and site storage.
@@ -54,6 +58,7 @@ Use Node.js 24 from the project directory. For a fresh checkout, run `npm.cmd ci
 | --- | --- |
 | `npm.cmd run test:regression` | Node, renderer and Electron suites, excluding the full package check, benchmark and manual sign-in |
 | `npm.cmd run test:installer` | Installer tables, signing configuration, release file recovery and update decisions |
+| `npm.cmd run test:organization` | Site icons, live tab search, split focus, layout and group restoration |
 | `npm.cmd run test:package` | Extract the unsigned MSI, compare its files and test two isolated workspaces across restarts |
 | `npm.cmd test` | SQLite migration and rollback, privacy, restoration, tab and workspace commands, and manual launchers |
 | `npm.cmd run test:renderer` | Browser controls in installed Chrome or Edge at three window sizes using a simulated preload bridge. Set `CHROME_EXE` to select another installed Chromium executable. |

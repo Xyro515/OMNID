@@ -5,7 +5,62 @@ const { test } = require('node:test');
 const { compileFunction } = require('node:vm');
 const { defaultAppearance } = require('../src/appearance.cjs');
 const { address, canRun, newTab, newWorkspace, pageURL, restore, snapshot } = require('../src/core.cjs');
+const { trackIcon } = require('../src/favicon.cjs');
 const { createResourceSampler } = require('../src/resources.cjs');
+
+for (const fullNavigation of [false, true]) {
+  test(fullNavigation
+    ? 'favicon decode is discarded after a full same-origin navigation'
+    : 'favicon survives a fragment navigation during debounce and decode', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const tab = { url: 'https://example.test/docs/page' };
+    let currentURL = tab.url;
+    const pixels = new Uint8Array(4096).fill(42);
+    const decode = Promise.withResolvers();
+    const fetch = t.mock.fn(async () => new Response(Uint8Array.of(1)));
+    const contents = Object.assign(new EventEmitter(), {
+      getURL: () => currentURL,
+      isDestroyed: () => false,
+      session: { fetch },
+      executeJavaScriptInIsolatedWorld: t.mock.fn(() => decode.promise),
+    });
+    const publish = t.mock.fn();
+    trackIcon(contents, tab, () => true, publish);
+    contents.on('did-navigate', (_event, url) => { tab.url = url; });
+    contents.on('did-navigate-in-page', (_event, url) => { tab.url = url; });
+
+    contents.emit('page-favicon-updated', {}, ['favicon.png']);
+    if (!fullNavigation) {
+      currentURL += '#first';
+      contents.emit('did-navigate-in-page', {}, currentURL, true);
+    }
+    t.mock.timers.tick(80);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.equal(fetch.mock.calls[0].arguments[0], 'https://example.test/docs/favicon.png');
+    assert.equal(contents.executeJavaScriptInIsolatedWorld.mock.callCount(), 1);
+
+    if (fullNavigation) {
+      currentURL = 'https://example.test/other';
+      contents.emit('did-navigate', {}, currentURL);
+      assert.equal(fetch.mock.calls[0].arguments[1].signal.aborted, true);
+    } else {
+      currentURL = 'https://example.test/docs/page#second';
+      contents.emit('did-navigate-in-page', {}, currentURL, true);
+    }
+    decode.resolve(pixels.buffer);
+    await new Promise(resolve => setImmediate(resolve));
+    if (fullNavigation) {
+      assert.equal(tab.favicon, undefined);
+      assert.equal(tab.iconRevision, undefined);
+      assert.equal(publish.mock.callCount(), 0);
+    } else {
+      assert.deepEqual(tab.favicon, pixels);
+      assert.ok(tab.iconRevision > 0);
+      assert.equal(publish.mock.callCount(), 1);
+    }
+  });
+}
 
 test('empty and unsupported addresses cause no navigation or search', () => {
   for (const input of [

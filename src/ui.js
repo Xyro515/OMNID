@@ -93,9 +93,11 @@ function tabItem(tab) {
   choose.className = 'choose';
   choose.setAttribute('role', 'tab');
   choose.onkeydown = event => {
-    const tabs = workspace.tabs;
+    const tabs = workspace.tabs.filter(t => !$('tab-' + t.id).parentElement.hidden);
     const i = tabs.findIndex(t => t.id === tab.id);
     const positions = {
+      ArrowUp: (i + tabs.length - 1) % tabs.length,
+      ArrowDown: (i + 1) % tabs.length,
       ArrowLeft: (i + tabs.length - 1) % tabs.length,
       ArrowRight: (i + 1) % tabs.length,
       Home: 0, End: tabs.length - 1,
@@ -141,36 +143,66 @@ const recoveryMessages = {
 function renderTabs(changed) {
   const focused = list.contains(document.activeElement) && document.activeElement.id;
   const selectedIndex = workspace.tabs.findIndex(t => t.id === current.id);
-  const moved = list.children[selectedIndex]?.dataset.id !== current.id;
+  const moved = list.querySelectorAll('.tab')[selectedIndex]?.dataset.id !== current.id;
+  const memberships = new Map();
+  for (const group of workspace.groups || []) {
+    for (const id of group.tabIds) memberships.set(id, group);
+  }
+  let position = 0;
+  const headers = new Map([...list.querySelectorAll('.island')].map(el => [el.dataset.key, el]));
   const keep = new Set(workspace.tabs.map(t => t.id));
   for (const child of [...list.children]) {
-    if (!keep.has(child.dataset.id)) child.remove();
+    if (child.classList.contains('tab') && !keep.has(child.dataset.id)) child.remove();
   }
   workspace.tabs.forEach((tab, i) => {
     const item = $('tab-' + tab.id)?.parentElement || tabItem(tab);
-    if (list.children[i] !== item) list.insertBefore(item, list.children[i] || null);
+    const group = memberships.get(tab.id);
+    if (group?.tabIds[0] === tab.id) {
+      const header = headers.get(group.id) || button('group-' + group.id, group.name, () =>
+        call('organize', { workspaceId: workspace.id, action: 'collapse', id: group.id }));
+      headers.delete(group.id);
+      header.dataset.key = group.id;
+      header.className = 'island';
+      header.dataset.group = group.color;
+      header.setAttribute('aria-expanded', String(!group.collapsed));
+      header.title = group.name;
+      header.setAttribute('aria-label', group.name + ', ' + group.tabIds.length + ' tabs');
+      const caption = document.createElement('span');
+      caption.textContent = (group.collapsed ? '▸ ' : '▾ ') + group.name + ' · ' + group.tabIds.length;
+      header.replaceChildren(caption);
+      if (list.children[position] !== header) list.insertBefore(header, list.children[position] || null);
+      position++;
+    }
+    if (group) item.dataset.group = group.color;
+    else delete item.dataset.group;
+    item.hidden = !!group?.collapsed && tab.id !== current.id;
+    if (list.children[position] !== item) list.insertBefore(item, list.children[position] || null);
+    position++;
     const [choice, close] = item.children;
     const selected = tab.id === current.id;
     item.classList.toggle('active', selected);
     item.classList.toggle('pinned', !!tab.pinned);
     choice.tabIndex = selected ? 0 : -1;
     choice.setAttribute('aria-selected', String(selected));
-    const title = tab.url === 'about:blank' ? 'New tab' : tab.title || tab.url;
+    const badge = workspace.emoji?.[tab.id];
+    const title = (badge ? badge + ' ' : '') + (tab.url === 'about:blank' ? 'New tab' : tab.title || tab.url);
     const mark = tab.suspended ? 'moon' : tab.pinned ? 'pin' : tab.error ? 'warning' : tab.url === 'about:blank' ? 'brand' : 'globe';
     const action = recoveryMessages[tab.error]?.action;
     const label = (tab.suspended ? 'Suspended · ' : '') + (tab.pinned ? 'Pinned · ' : '') + title + (action ? ' · ' + action : '');
-    if (!choice.firstChild || choice.title !== label || choice.dataset.mark !== mark) {
+    if (choice.iconRevision !== tab.iconRevision || !choice.firstChild || choice.title !== label || choice.dataset.mark !== mark) {
+      choice.iconRevision = tab.iconRevision;
       choice.title = label;
       choice.setAttribute('aria-label', label);
       choice.dataset.mark = mark;
       const text = document.createElement('span');
-      text.textContent = tab.pinned ? Array.from(title)[0].toUpperCase() : title;
-      choice.replaceChildren(icon(mark), text);
+      text.textContent = tab.pinned ? badge || (tab.favicon ? '' : Array.from(title)[0].toUpperCase()) : title;
+      choice.replaceChildren(siteIcon(tab, mark), text);
     }
     choice.setAttribute('aria-busy', String(!!tab.loading));
     close.hidden = !!tab.pinned;
     close.setAttribute('aria-label', 'Close ' + title);
   });
+  for (const header of headers.values()) header.remove();
   const active = $('tab-' + current.id);
   if (focused && (!$(focused) || $(focused).hidden || !list.contains(document.activeElement))) active.focus();
   if (changed || moved) active.parentElement.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -229,6 +261,7 @@ function render(state) {
   const switchedWorkspace = workspace?.id !== next.id;
   workspace = next;
   current = tab;
+  renderOrganizer(state);
   const spaces = state.workspaces.filter(w => !w.archived && !w.deleting);
   const signature = JSON.stringify(spaces.map(w => [w.id, w.name, w.color]));
   if (switchedWorkspace || spaceSignature !== signature) {
@@ -305,6 +338,7 @@ createWorkspaceManager(call);
 const openLibrary = createLibraryDialog(call);
 const renderAppearance = createSettings(call, openLibrary);
 createResourceMonitor(call);
+const renderOrganizer = createOrganizer();
 window.browser.subscribe(render);
 window.browser.onFocusAddress(focusAddress);
 call('get').then(state => {
