@@ -2,7 +2,7 @@
 
 > Original desktop browser with traditional Chrome-style browsing, Opera GX-inspired visuals and independent Google account workspaces.
 
-**Windows 11 roadmap · December 2026.** Phases 00–07 are complete. Phase 08 covers security hardening and regression tests. Phase 09 covers the Windows installer, signing and updates.
+**Windows 11 roadmap · December 2026.** Phases 00–07 are complete. [Phase 08](phase-08.md) passed offline regression testing with static analysis outstanding. [Phase 09](phase-09.md) has a tested unsigned x64 package and local update flow. Production signing and installed upgrade testing remain open.
 
 **Opera GX feature roadmap** — [Proposed phases](#proposed-phases-10-18) · [14 priority features](#priority-features) · [Additional features](#additional-features) · [Release checks](#release-checks)
 

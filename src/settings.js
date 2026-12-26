@@ -196,3 +196,30 @@ function createSettings(call, openLibrary) {
     if (!draft) paint(saved);
   };
 }
+
+function configureUpdates(build, command) {
+  const button = $('update-install');
+  const status = $('update-status');
+  const queued = 'Update queued. Save your work and close all OMNID windows to install it.';
+  $('about-version').textContent = 'OMNID ' + build.version + ' · Chromium ' + window.browser.engineVersion;
+  status.textContent = build.queued ? queued : build.updates
+    ? 'Choose a newer, signed OMNID installer (.msi) on this PC.'
+    : 'Updates are disabled in development and unsigned builds.';
+  button.disabled = !build.updates || build.queued;
+  button.onclick = async () => {
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    status.textContent = 'Waiting for a verified installer…';
+    let result;
+    try {
+      result = await command('chooseUpdate');
+    } catch {
+      result = 'unavailable';
+    }
+    status.textContent = result === 'queued' ? queued : result === 'cancelled'
+      ? 'Update cancelled.' : 'Could not verify this update. Choose a newer, signed OMNID x64 installer.';
+    button.removeAttribute('aria-busy');
+    button.disabled = result === 'queued';
+    if (!button.disabled && button.offsetWidth && document.activeElement === document.body) button.focus();
+  };
+}

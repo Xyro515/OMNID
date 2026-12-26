@@ -6,7 +6,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const localHost = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?=[:/?#]|$)/i;
 const host = /^(?:[a-z\d-]+\.)+[a-z\d-]+(?=[:/?#]|$)/i;
 const hostPort = /^(?:localhost|(?:[a-z\d-]+\.)+[a-z\d-]+|\[[a-f\d:]+\]):\d+(?=[/?#]|$)/i;
-const noArgument = new Set(['tab', 'back', 'forward', 'reload', 'stop']);
+const noArgument = new Set(['tab', 'back', 'forward', 'reload', 'stop', 'chooseUpdate']);
 const tabCommand = new Set(['select', 'close', 'pin', 'duplicate', 'tabMenu']);
 const workspaceColors = ['rose', 'violet', 'teal', 'blue', 'amber', 'lime'];
 const searchEngines = new Map([

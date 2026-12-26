@@ -440,6 +440,11 @@ test('shell IPC commands require the exact live main frame and bundled URL', asy
   const event = { sender: shell, senderFrame: frame };
   const reject = candidate => assert.throws(() => command(candidate, 'get'), /Unauthorized/);
   assert.ok(command(event, 'get'));
+  assert.equal(command(event, 'get').build.updates, false);
+  assert.equal(command(event, 'chooseUpdate'), false);
+  assert.equal(command(event, 'chooseUpdate', 'C:\\untrusted.msi'), false);
+  assert.throws(() => command({ ...event, sender: tabViews[0].webContents }, 'chooseUpdate'), /Unauthorized/);
+  assert.throws(() => command({ ...event, senderFrame: { ...frame } }, 'chooseUpdate'), /Unauthorized/);
   reject({ ...event, sender: tabViews[0].webContents });
   reject({ ...event, senderFrame: { ...frame } });
   reject({ ...event, senderFrame: null });

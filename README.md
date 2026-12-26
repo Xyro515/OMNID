@@ -1,5 +1,7 @@
 # OMNID Web Browser
 
+[Phase 09](docs/phase-09.md) adds a per-user Windows x64 MSI and local update checks in **Settings → About**. The current build is unsigned and for testing only. Use `npm.cmd run build:windows` followed by `npm.cmd run test:package` to build and test without installing.
+
 Run `npm.cmd start` from the project directory to open OMNID on Windows. A fresh profile starts with **Personal** and **Work**. Each workspace has its own tabs, cookies and site storage.
 
 [Phase 08](docs/phase-08.md) restricts the local browser interface’s permissions, checks which frame sends and receives browser commands, and adds a regression test for untrusted HTTPS certificates.
@@ -50,7 +52,9 @@ Use Node.js 24 from the project directory. For a fresh checkout, run `npm.cmd ci
 
 | PowerShell command | What it checks |
 | --- | --- |
-| `npm.cmd run test:regression` | All Node, renderer and Electron checks below in sequence, excluding the benchmark and manual sign-in |
+| `npm.cmd run test:regression` | Node, renderer and Electron suites, excluding the full package check, benchmark and manual sign-in |
+| `npm.cmd run test:installer` | Installer tables, signing configuration, release file recovery and update decisions |
+| `npm.cmd run test:package` | Extract the unsigned MSI, compare its files and test two isolated workspaces across restarts |
 | `npm.cmd test` | SQLite migration and rollback, privacy, restoration, tab and workspace commands, and manual launchers |
 | `npm.cmd run test:renderer` | Browser controls in installed Chrome or Edge at three window sizes using a simulated preload bridge. Set `CHROME_EXE` to select another installed Chromium executable. |
 | `npm.cmd run test:electron` | Workspace and popup isolation, navigation, permissions, synthetic logout and restart |

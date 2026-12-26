@@ -305,10 +305,12 @@ createWorkspaceManager(call);
 const openLibrary = createLibraryDialog(call);
 const renderAppearance = createSettings(call, openLibrary);
 createResourceMonitor(call);
-$('about-version').textContent = 'Desktop edition · Chromium ' + window.browser.engineVersion;
 window.browser.subscribe(render);
 window.browser.onFocusAddress(focusAddress);
-call('get').then(render);
+call('get').then(state => {
+  configureUpdates(state.build, call);
+  render(state);
+});
 for (const id of ['back', 'forward']) $(id).onclick = () => call(id);
 $('reload').onclick = () => call(current.loading ? 'stop' : 'reload');
 $('tab-actions').onclick = () => openMenu(current.id);

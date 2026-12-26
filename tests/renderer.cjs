@@ -70,8 +70,9 @@ function fixture(forceReducedMotion) {
   }
   window.browser = {
     command: async (cmd, arg) => {
-      if (cmd === 'get') return state
+      if (cmd === 'get') return { ...state, build: { version: '1.2.3', updates: !forceReducedMotion } }
       commands.push([cmd, arg])
+      if (cmd === 'chooseUpdate') return 'cancelled'
       if (cmd === 'resources') {
         if (metricsReply) {
           const reply = metricsReply
@@ -232,6 +233,20 @@ function fixture(forceReducedMotion) {
       const options = find('#settings-scroll')
       await openSettings()
       check(document.activeElement.dataset.panel === 'appearance', 'settings opening focus')
+      click('[data-panel=about]')
+      const update = find('#update-install')
+      check(find('#about-version').textContent.includes('1.2.3') && update, 'missing version or update action')
+      check(update.disabled === forceReducedMotion, 'update availability mismatch')
+      if (!update.disabled) {
+        update.focus()
+        click('#update-install')
+        await managerReady(() => find('#update-status').textContent.includes('cancelled'))
+        check(document.activeElement === update && !update.disabled && commands.at(-1)[0] === 'chooseUpdate',
+          'update focus after cancellation')
+      } else {
+        check(find('#update-status').textContent.includes('disabled'), 'unsigned build needs an explanation')
+      }
+      click('[data-panel=appearance]')
       check(find('#theme-choices canvas').width > 0 && find('#settings-save').disabled, 'initial preview')
       const settingsFailures = []
       const verifySettings = (condition, message) => { if (!condition) settingsFailures.push(message) }

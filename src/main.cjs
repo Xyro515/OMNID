@@ -2,6 +2,9 @@ const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, safeStorage,
 const { openStore } = require('./storage.cjs');
 const { createServices } = require('./services.cjs');
 const { createResourceSampler } = require('./resources.cjs');
+const { createUpdater } = require('./windows-update.cjs');
+const { version, updatePublisher } = require('../package.json');
+const updater = createUpdater({ version, publisher: updatePublisher, packaged: app.isPackaged }, dialog);
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { address, canRun, newTab, newWorkspace, pageURL, pinnedCount, providerURL, reopenURL,
@@ -846,7 +849,9 @@ function perform(name, arg) {
   const workspace = currentWorkspace();
   switch (name) {
     case 'get':
-      return state;
+      return { ...state, build: updater.info() };
+    case 'chooseUpdate':
+      return managing && updater.choose(win);
     case 'resources':
       return !workspaceChanges.has(workspace.id) && workspaceResources(workspace);
     case 'suspendTab':
@@ -1081,11 +1086,14 @@ async function start() {
     } catch {
       console.error('OMNID could not save final download status.');
     }
+    let clean = Boolean(readyShellFrame) && saved && windowSaved && downloadsSaved;
     try {
-      store.close(Boolean(readyShellFrame) && saved && windowSaved && downloadsSaved);
+      store.close(clean);
     } catch {
+      clean = false;
       console.error('OMNID could not finish saving the session.');
     }
+    updater.onQuit(clean);
   });
   for (const workspace of state.workspaces) {
     for (const tab of workspace.tabs) {
