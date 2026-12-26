@@ -208,16 +208,20 @@ function canRun(state, command, arg) {
     return state.workspaces.some(workspace => workspace !== target && usableWorkspace(workspace));
   }
   const objectArg = arg && typeof arg === 'object' && !Array.isArray(arg);
+  function exact(...fields) {
+    return !!objectArg && Reflect.ownKeys(arg).length === fields.length
+      && fields.every(field => Object.hasOwn(arg, field));
+  }
   if (command === 'updateWorkspace') {
-    return Boolean(objectArg && workspaceName(arg.name) && workspaceColors.includes(arg.color)
-      && (arg.label === undefined || workspaceLabel(arg.label))
+    return Boolean((exact('id', 'name', 'color') || exact('id', 'name', 'color', 'label'))
+      && workspaceName(arg.name) && workspaceColors.includes(arg.color)
+      && (arg.label === undefined || (Object.hasOwn(arg, 'label') && workspaceLabel(arg.label)))
       && state.workspaces.some(workspace => workspace.id === arg.id && !workspace.deleting));
   }
   const workspace = state.workspaces.find(workspace => workspace.id === state.active);
   if (!usableWorkspace(workspace)) return false;
   function scoped(...fields) {
-    return !!objectArg && Object.hasOwn(arg, 'workspaceId') && arg.workspaceId === workspace.id
-      && Reflect.ownKeys(arg).length === fields.length + 1 && fields.every(field => Object.hasOwn(arg, field));
+    return exact('workspaceId', ...fields) && arg.workspaceId === workspace.id;
   }
   const validId = id => typeof id === 'string' && uuid.test(id);
   switch (command) {
@@ -249,19 +253,16 @@ function canRun(state, command, arg) {
         && sitePermissions.includes(arg.permission) && ['allow', 'block'].includes(arg.decision);
   }
   if (command === 'openProvider') {
-    return Boolean(objectArg && Reflect.ownKeys(arg).length === 2
-      && Object.hasOwn(arg, 'workspaceId') && Object.hasOwn(arg, 'provider')
-      && typeof arg.workspaceId === 'string' && uuid.test(arg.workspaceId)
-      && workspace.id === arg.workspaceId && providerURL(arg.provider));
+    return Boolean(scoped('provider') && validId(arg.workspaceId) && providerURL(arg.provider));
   }
   if (noArgument.has(command)) return arg === undefined;
   if (command === 'navigate') return typeof arg === 'string' && arg.length < 8192;
   if (tabCommand.has(command)) return workspace.tabs.some(tab => tab.id === arg);
-  if (command === 'moveToWorkspace' && objectArg) {
+  if (command === 'moveToWorkspace' && exact('id', 'workspaceId')) {
     return workspace.tabs.some(tab => tab.id === arg.id && reopenURL(tab.url))
       && state.workspaces.some(target => target.id === arg.workspaceId && target !== workspace && usableWorkspace(target));
   }
-  if (command === 'move' && objectArg) {
+  if (command === 'move' && exact('id', 'toIndex')) {
     const { id, toIndex } = arg;
     if (!Number.isInteger(toIndex) || toIndex < 0 || toIndex >= workspace.tabs.length) return false;
     const tab = workspace.tabs.find(candidate => candidate.id === id);

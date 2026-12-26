@@ -14,7 +14,12 @@ const securePreferences = {
   sandbox: true,
   contextIsolation: true,
   nodeIntegration: false,
+  nodeIntegrationInSubFrames: false,
+  nodeIntegrationInWorker: false,
   webSecurity: true,
+  allowRunningInsecureContent: false,
+  webviewTag: false,
+  experimentalFeatures: false,
 };
 
 const titleBarColors = { graphite: '#101014', midnight: '#0b1321', plum: '#191120' };
@@ -28,7 +33,7 @@ let state;
 let store;
 let services;
 const restoredTabs = new WeakSet();
-let shellReady = false;
+let readyShellFrame;
 let unsaved = false;
 let pendingWindowBounds;
 let visible;
@@ -95,9 +100,21 @@ function trySaveWindow(bounds) {
   }
 }
 
+function trustedShellFrame() {
+  if (!win || win.isDestroyed()) return;
+  const contents = win.webContents;
+  if (contents.isDestroyed() || contents.isCrashed()) return;
+  const frame = contents.mainFrame;
+  if (frame && !frame.isDestroyed() && !frame.detached && frame.url === chromeURL) return frame;
+}
+
+function sendToShell(channel, ...args) {
+  if (readyShellFrame && readyShellFrame === trustedShellFrame()) readyShellFrame.send(channel, ...args);
+}
+
 function publish(persist = false) {
   if (persist) trySave(state);
-  if (shellReady && !win.isDestroyed()) win.webContents.send('state', state);
+  sendToShell('state', state);
 }
 
 function currentWorkspace() {
@@ -121,7 +138,7 @@ function focusAddress() {
   keepProviderShellFocus();
   win.focus();
   win.webContents.focus();
-  win.webContents.send('focus-address');
+  sendToShell('focus-address');
 }
 
 function bindShortcuts(contents) {
@@ -157,17 +174,17 @@ function bindShortcuts(contents) {
     } else if (ctrl && ((!input.shift && ['h', 'j', 'd'].includes(key)) || (input.shift && key === 'o'))) {
       action = () => {
         win.webContents.focus();
-        win.webContents.send('library-open', { h: 'history', j: 'downloads', d: 'save', o: 'bookmarks' }[key]);
+        sendToShell('library-open', { h: 'history', j: 'downloads', d: 'save', o: 'bookmarks' }[key]);
       };
     } else if (ctrl && !input.shift && key === ',') {
       action = () => {
         win.webContents.focus();
-        win.webContents.send('settings-open');
+        sendToShell('settings-open');
       };
     } else if (input.shift && !input.control && !input.alt && key === 'escape') {
       action = () => {
         win.webContents.focus();
-        win.webContents.send('resources-open');
+        sendToShell('resources-open');
       };
     } else if (ctrl && !input.shift && key === 'l') {
       action = focusAddress;
@@ -250,6 +267,10 @@ function protectPopupTitle(popup, workspace) {
   commit(page.getURL());
 }
 
+function deny(event) {
+  event.preventDefault();
+}
+
 function protect(contents, workspace, partition) {
   trackContents(workspace, contents);
   function ownsPage() {
@@ -260,6 +281,7 @@ function protect(contents, workspace, partition) {
   }
   contents.on('will-navigate', guard);
   contents.on('will-redirect', guard);
+  contents.on('will-attach-webview', deny);
   contents.setWindowOpenHandler(({ url }) => {
     if (!ownsPage() || !pageURL(url)) return { action: 'deny' };
     return {
@@ -703,8 +725,9 @@ function openTabMenu(workspace, id) {
 }
 
 function command(event, name, arg) {
-  if (event.sender !== win.webContents || !event.senderFrame
-      || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== chromeURL) {
+  // The shell requests its initial state before did-finish-load.
+  const frame = trustedShellFrame();
+  if (!frame || event.sender !== win.webContents || event.senderFrame !== frame) {
     throw new Error('Unauthorized');
   }
   return perform(name, arg);
@@ -1044,7 +1067,7 @@ async function start() {
       title: 'Save from ' + origin + ' · ' + workspace.name, defaultPath: path.join(app.getPath('downloads'), name),
     }),
     changed: id => {
-      if (shellReady && !win.isDestroyed() && state.active === id) win.webContents.send('downloads-changed');
+      if (state.active === id) sendToShell('downloads-changed');
     },
     failed: () => { if (!win.isDestroyed()) reportWriteFailure(); },
   });
@@ -1059,7 +1082,7 @@ async function start() {
       console.error('OMNID could not save final download status.');
     }
     try {
-      store.close(shellReady && saved && windowSaved && downloadsSaved);
+      store.close(Boolean(readyShellFrame) && saved && windowSaved && downloadsSaved);
     } catch {
       console.error('OMNID could not finish saving the session.');
     }
@@ -1075,6 +1098,12 @@ async function start() {
   const windows = process.platform === 'win32';
   if (windows) Menu.setApplicationMenu(null);
   const bounds = windowBounds(store.windowState);
+  const shellSession = session.defaultSession;
+  shellSession.setPermissionCheckHandler(() => false);
+  shellSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  shellSession.setDevicePermissionHandler(() => false);
+  shellSession.setDisplayMediaRequestHandler((_request, callback) => callback({}));
+  shellSession.on('will-download', deny);
   win = new BrowserWindow({
     ...bounds,
     minWidth: 640,
@@ -1086,14 +1115,17 @@ async function start() {
       titleBarOverlay: titleBarOverlay(state.appearance.theme),
       autoHideMenuBar: true,
     }),
-    webPreferences: { ...securePreferences, preload: path.join(__dirname, 'preload.cjs') },
+    webPreferences: { ...securePreferences, session: shellSession, preload: path.join(__dirname, 'preload.cjs') },
   });
   // Windows' initial frame can include extra title-bar insets at fractional display scaling.
   if (store.windowState) win.setBounds(bounds);
   if (store.windowState?.maximized === true) win.maximize();
   trackWindow();
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', event => event.preventDefault());
+  for (const event of ['will-navigate', 'will-frame-navigate', 'will-redirect', 'will-attach-webview']) {
+    win.webContents.on(event, deny);
+  }
+  win.webContents.on('did-navigate', () => { readyShellFrame = undefined; });
   win.webContents.on('before-mouse-event', (_event, mouse) => {
     if (mouse.type === 'mouseDown') keepProviderShellFocus();
   });
@@ -1102,7 +1134,7 @@ async function start() {
   let recoveredShell = false;
   win.webContents.on('render-process-gone', (_event, details) => {
     if (win.isDestroyed() || details.reason === 'clean-exit') return;
-    shellReady = false;
+    readyShellFrame = undefined;
     managing = false;
     providerFocus = undefined;
     attach(undefined);
@@ -1115,8 +1147,8 @@ async function start() {
     win.loadFile(chromeFile);
   });
   win.webContents.on('did-finish-load', () => {
-    shellReady = true;
-    show();
+    readyShellFrame = trustedShellFrame();
+    if (readyShellFrame) show();
   });
   win.loadFile(chromeFile);
   win.on('blur', () => { providerFocus = undefined; });

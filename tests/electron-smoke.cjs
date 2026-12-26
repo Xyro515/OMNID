@@ -18,8 +18,17 @@ async function run() {
   const appearance = process.argv.includes('--appearance')
   const benchmark = process.argv.includes('--benchmark')
   const resources = process.argv.includes('--resources')
+  const security = process.argv.includes('--security')
   let offline = true
   const server = http.createServer((req, res) => {
+    if (security && req.url === '/frame-host') {
+      res.writeHead(200, {
+        'Content-Type': 'text/html',
+        'Content-Security-Policy': "default-src 'none'; frame-src 'self'"
+      })
+      res.end('<!doctype html><title>Frame fixture</title><iframe src="/frame"></iframe>')
+      return
+    }
     if (workspaces && req.url === '/moved' && !req.headers.referer) {
       res.setHeader('X-Workspace-Fixture', 'fresh')
     }
@@ -60,6 +69,7 @@ async function run() {
     })
     const origin = 'http://127.0.0.1:' + server.address().port
     const [driver, ...steps] = benchmark ? ['benchmark-driver.cjs', 'measure', 'lazy-restore']
+      : security ? ['phase08-driver.cjs', 'security']
       : resources ? ['phase07-driver.cjs', 'resources', 'restore-resources']
       : appearance ? ['phase06-driver.cjs', 'customize', 'restore-appearance']
       : library ? ['phase05-driver.cjs', 'collect', 'reopen']

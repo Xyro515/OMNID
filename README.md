@@ -2,6 +2,8 @@
 
 Run `npm.cmd start` from the project directory to open OMNID on Windows. A fresh profile starts with **Personal** and **Work**. Each workspace has its own tabs, cookies and site storage.
 
+[Phase 08](docs/phase-08.md) restricts the local browser interface’s permissions, checks which frame sends and receives browser commands, and adds a regression test for untrusted HTTPS certificates.
+
 [Phase 07](docs/phase-07.md) adds a **Resource monitor**. Press **Shift+Esc** or choose the pulse icon in the sidebar. See CPU and memory use, then choose **Suspend** on an eligible background tab to release its page. Save edits first. Selecting the tab again reloads the site in the same workspace.
 
 [Phase 06](docs/phase-06.md) adds **Settings**. Press **Ctrl+,** or choose the gear in the sidebar to preview themes, accents and tab spacing. On a new tab, choose **Customize** to change the wallpaper, clock and quick links. Save changes to apply them across workspaces in this profile. **Esc** discards the preview.
@@ -48,6 +50,7 @@ Use Node.js 24 from the project directory. For a fresh checkout, run `npm.cmd ci
 
 | PowerShell command | What it checks |
 | --- | --- |
+| `npm.cmd run test:regression` | All Node, renderer and Electron checks below in sequence, excluding the benchmark and manual sign-in |
 | `npm.cmd test` | SQLite migration and rollback, privacy, restoration, tab and workspace commands, and manual launchers |
 | `npm.cmd run test:renderer` | Browser controls in installed Chrome or Edge at three window sizes using a simulated preload bridge. Set `CHROME_EXE` to select another installed Chromium executable. |
 | `npm.cmd run test:electron` | Workspace and popup isolation, navigation, permissions, synthetic logout and restart |
@@ -58,6 +61,7 @@ Use Node.js 24 from the project directory. For a fresh checkout, run `npm.cmd ci
 | `npm.cmd run test:library` | Two workspaces, two loopback sites, permission grant and reset, bookmarks, history, downloads and restart |
 | `npm.cmd run test:appearance` | Settings from a live tab, keyboard focus, cancel, locked saves and retry, restart, privacy links and reset |
 | `npm.cmd run test:resources` | Resource monitor, consent, page veto, media and download protection, suspension, reload and restart |
+| `npm.cmd run test:security` | Shell restrictions, website and popup isolation, command validation and certificate rejection. Requires OpenSSL from Git for Windows or on the system path. |
 | `npm.cmd run benchmark` | [Local performance measurements](docs/phase-07.md#measurements) with up to 50 loopback tabs and a fresh profile |
 
 Each Electron suite uses a loopback site and a disposable profile. The suites require the installed Electron module or an absolute path in `ELECTRON_EXE`. The tabs test deliberately interrupts a local response to exercise the error screen.

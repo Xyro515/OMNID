@@ -167,6 +167,7 @@ test('restore falls back to the saved origin for legacy, unavailable or malforme
 async function startWithState(raw, {
   confirm, clearData, beforeCommit, beforeWindowCommit, unclean = false, windowState, locked = false, alreadyOwnsLock = false,
   appearance = defaultAppearance, beforeAppearanceCommit, getAppMetrics = () => [], saveDownload, permission,
+  beforeWindowCreate, deferShellLoad = false,
 } = {}) {
   const app = new EventEmitter();
   let quit = false;
@@ -184,6 +185,12 @@ async function startWithState(raw, {
   const partitions = new Map();
   const cleanup = [];
   let lockRequests = 0;
+  const shellSession = Object.assign(new EventEmitter(), {
+    setPermissionRequestHandler(handler) { this.requestPermission = handler; },
+    setPermissionCheckHandler(handler) { this.checkPermission = handler; },
+    setDevicePermissionHandler(handler) { this.checkDevice = handler; },
+    setDisplayMediaRequestHandler(handler) { this.requestDisplayMedia = handler; },
+  });
   class Contents extends EventEmitter {
     url = '';
     requests = [];
@@ -222,11 +229,11 @@ async function startWithState(raw, {
   class Window extends EventEmitter {
     constructor(options) {
       super();
+      beforeWindowCreate?.(shellSession);
       win = this;
       this.options = options;
       this.webContents = new Contents();
       focusedContents = this.webContents;
-      this.webContents.mainFrame = {};
       this.on('blur', () => { this.focused = false; });
       this.on('focus', () => { this.focused = true; });
       this.focused = true;
@@ -236,8 +243,16 @@ async function startWithState(raw, {
       };
     }
     loadFile(file) {
-      this.webContents.mainFrame.url = require('node:url').pathToFileURL(file).href;
-      this.webContents.emit('did-finish-load');
+      const contents = this.webContents;
+      const url = require('node:url').pathToFileURL(file).href;
+      contents.crashed = false;
+      contents.mainFrame = {
+        url,
+        isDestroyed() { return Boolean(this.destroyed); },
+        send: (channel, ...args) => contents.emit(channel, ...args),
+      };
+      contents.emit('did-navigate', {}, url);
+      if (!deferShellLoad) contents.emit('did-finish-load');
     }
     getContentSize() { return [1280, 820]; }
     setBounds(bounds) { this.bounds = bounds; }
@@ -246,7 +261,7 @@ async function startWithState(raw, {
     isMinimized() { return false; }
     isMaximized() { return !!this.maximized; }
     maximize() { this.maximized = true; }
-    isDestroyed() { return false; }
+    isDestroyed() { return Boolean(this.destroyed); }
     isFocused() { return this.focused; }
     isFullScreen() { return Boolean(this.fullScreen); }
     setFullScreen(value) { this.fullScreen = value; }
@@ -288,6 +303,7 @@ async function startWithState(raw, {
     },
     ipcMain: { handle: (_channel, handler) => { command = handler; } },
     session: {
+      defaultSession: shellSession,
       fromPartition(id) {
         if (!partitions.has(id)) {
           partitions.set(id, Object.assign(new EventEmitter(), {
@@ -345,6 +361,174 @@ function commitPage(page, url) {
   page.emit('did-navigate', {}, url);
   page.emit('did-stop-loading');
 }
+
+test('shell, tabs and auth popups use explicit secure renderer preferences', async () => {
+  const { win, tabViews } = await startWithState();
+  const tab = tabViews[0];
+  const { action, overrideBrowserWindowOptions } = tab.webContents.open({ url: 'https://example.test/' });
+  assert.equal(action, 'allow');
+  for (const preferences of [win.options.webPreferences, tab.webPreferences, overrideBrowserWindowOptions.webPreferences]) {
+    assert.equal(preferences.allowRunningInsecureContent, false);
+    assert.equal(preferences.sandbox, true);
+    assert.equal(preferences.contextIsolation, true);
+    assert.equal(preferences.webSecurity, true);
+    assert.equal(preferences.nodeIntegration, false);
+    assert.equal(preferences.nodeIntegrationInSubFrames, false);
+    assert.equal(preferences.nodeIntegrationInWorker, false);
+    assert.equal(preferences.webviewTag, false);
+    assert.equal(preferences.experimentalFeatures, false);
+  }
+  assert.match(win.options.webPreferences.preload, /[\\/]src[\\/]preload\.cjs$/);
+  assert.equal(Object.hasOwn(tab.webPreferences, 'preload'), false);
+  assert.equal(Object.hasOwn(overrideBrowserWindowOptions.webPreferences, 'preload'), false);
+});
+
+function assertPrevented(emitter, name, ...args) {
+  let blocked = false;
+  emitter.emit(name, { preventDefault: () => { blocked = true; } }, ...args);
+  assert.equal(blocked, true, name);
+}
+
+test('shell session denies permissions and downloads before window creation', async () => {
+  let policy;
+  const { win, tabViews } = await startWithState(undefined, {
+    beforeWindowCreate(session) {
+      policy = {
+        session, check: session.checkPermission, request: session.requestPermission,
+        device: session.checkDevice, display: session.requestDisplayMedia, download: session.listeners('will-download')[0],
+      };
+    },
+  });
+  const shell = win.webContents;
+  assert.equal(win.options.webPreferences.session, policy.session);
+  assert.notEqual(tabViews[0].webContents.session, policy.session);
+  assert.equal(policy.check(shell, 'media', shell.mainFrame.url, {}), false);
+  assert.equal(policy.check(null, 'notifications', shell.mainFrame.url, {}), false);
+  assert.equal(policy.device({ deviceType: 'hid' }), false);
+  const decisions = [];
+  policy.request(shell, 'media', value => decisions.push(value), {});
+  policy.display({ videoRequested: true }, value => decisions.push(value));
+  assert.deepEqual(decisions, [false, {}]);
+  assert.equal(typeof policy.download, 'function');
+  assertPrevented(policy.session, 'will-download', {}, shell);
+});
+
+test('shell blocks frame navigation, redirects and popups, and all surfaces block webviews', async () => {
+  const { win, tabViews } = await startWithState();
+  const shell = win.webContents;
+  const tab = tabViews[0].webContents;
+  const url = 'https://example.test/';
+  assert.deepEqual(shell.open({ url }), { action: 'deny' });
+  for (const name of ['will-navigate', 'will-frame-navigate', 'will-redirect']) {
+    assertPrevented(shell, name, url);
+  }
+  const popup = deliverPopup(tab, { url }).webContents;
+  for (const contents of [shell, tab, popup]) assertPrevented(contents, 'will-attach-webview', {}, { src: url });
+  for (const contents of [tab, popup]) {
+    let prevented = false;
+    contents.emit('will-redirect', { url, preventDefault: () => { prevented = true; } });
+    assert.equal(prevented, false);
+    assert.equal(contents.open({ url }).action, 'allow');
+  }
+});
+
+test('shell IPC commands require the exact live main frame and bundled URL', async () => {
+  const { win, tabViews, command } = await startWithState();
+  const shell = win.webContents;
+  const frame = shell.mainFrame;
+  const url = frame.url;
+  const event = { sender: shell, senderFrame: frame };
+  const reject = candidate => assert.throws(() => command(candidate, 'get'), /Unauthorized/);
+  assert.ok(command(event, 'get'));
+  reject({ ...event, sender: tabViews[0].webContents });
+  reject({ ...event, senderFrame: { ...frame } });
+  reject({ ...event, senderFrame: null });
+  for (const invalid of ['', 'https://example.test/index.html', `${url}#fragment`, `${url}?query`]) {
+    frame.url = invalid;
+    reject(event);
+  }
+  frame.url = url;
+  for (const [target, flag] of [[shell, 'crashed'], [frame, 'detached'], [frame, 'destroyed'],
+    [shell, 'destroyed'], [win, 'destroyed']]) {
+    target[flag] = true;
+    reject(event);
+    target[flag] = false;
+  }
+  assert.ok(command(event, 'get'));
+});
+
+test('shell IPC pulls work during startup and recovery, and pushes require a ready trusted frame', async () => {
+  const { win, command, tabViews, visible } = await startWithState(undefined, {
+    deferShellLoad: true, saveDownload: () => undefined,
+  });
+  const shell = win.webContents;
+  const original = shell.mainFrame;
+  const url = original.url;
+  const messages = [];
+  for (const name of ['state', 'focus-address', 'library-open', 'settings-open', 'resources-open', 'downloads-changed']) {
+    shell.on(name, () => messages.push(name));
+  }
+  const run = (name, arg) => command({ sender: shell, senderFrame: shell.mainFrame }, name, arg);
+  function shortcuts() {
+    for (const key of ['l', 'j', ',', 'Escape']) {
+      shell.emit('before-input-event', { preventDefault() {} }, {
+        type: 'keyDown', key, control: key !== 'Escape', shift: key === 'Escape',
+      });
+    }
+  }
+  assert.ok(run('get'));
+  assert.equal(run('searchEngine', 'bing'), true);
+  shortcuts();
+  assert.deepEqual(messages, []);
+
+  shell.emit('did-finish-load');
+  assert.ok(messages.splice(0).includes('state'));
+  const page = tabViews[0].webContents;
+  const origin = 'https://example.test';
+  page.mainFrame = { origin };
+  commitPage(page, origin + '/');
+  assert.ok(messages.splice(0).includes('state'));
+  const download = {
+    getURL: () => origin + '/file', getFilename: () => 'fixture.txt',
+  };
+  shortcuts();
+  assertPrevented(page.session, 'will-download', download, page);
+  assert.deepEqual(messages.splice(0), [
+    'focus-address', 'library-open', 'settings-open', 'resources-open', 'downloads-changed',
+  ]);
+
+  original.url = url + '#unexpected';
+  shortcuts();
+  commitPage(page, origin + '/other');
+  assertPrevented(page.session, 'will-download', download, page);
+  assert.deepEqual(messages, []);
+  original.url = url;
+  shell.mainFrame = { ...original };
+  shortcuts();
+  assert.deepEqual(messages, []);
+  shell.mainFrame = original;
+
+  shell.crashed = true;
+  shell.emit('render-process-gone', {}, { reason: 'crashed' });
+  const recovered = shell.mainFrame;
+  assert.notEqual(recovered, original);
+  assert.equal(visible.size, 0);
+  assert.throws(() => command({ sender: shell, senderFrame: original }, 'get'), /Unauthorized/);
+  assert.ok(run('get'));
+  assert.equal(run('searchEngine', 'google'), true);
+  shortcuts();
+  assert.deepEqual(messages, []);
+
+  recovered.url = url + '?unexpected';
+  shell.emit('did-finish-load');
+  assert.throws(() => run('get'), /Unauthorized/);
+  assert.equal(visible.size, 0);
+  assert.deepEqual(messages, []);
+  recovered.url = url;
+  shell.emit('did-finish-load');
+  assert.equal(visible.size, 1);
+  assert.ok(messages.length > 0 && messages.every(name => name === 'state'));
+});
 
 async function suspensionFixture(options) {
   const state = exampleState();
@@ -970,9 +1154,7 @@ test('popup titles use the committed origin and originating workspace across red
   assert.equal(action, 'allow');
   assert.equal(options.frame, true);
   assert.equal(options.titleBarStyle, 'default');
-  assert.deepEqual(options.webPreferences, {
-    sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, session: opener.session,
-  });
+  assert.equal(options.webPreferences.session, opener.session);
   const marker = work.id.slice(0, 8);
   const checkTitle = (title, origin, workspace = 'Work') => {
     assert.match(title, /^OMNID\b/);
