@@ -1,5 +1,7 @@
 # OMNID Web Browser
 
+[Windows EXE and Android APK previews](docs/deployment.md) are available through `npm.cmd run build:exe` and `npm.cmd run build:apk`. These build commands do not install anything. Android has a separate native WebView interface and a smaller feature set.
+
 [Phase 12](docs/phase-12.md) adds workspace Speed Dial, live wallpaper and an optional game hub under **Settings → New tab**. Under **Appearance**, choose interface sounds, local music, cursor style, page filters and built-in theme packs.
 
 **Settings** (Ctrl+,) brings Appearance, New tab, Workspaces, Library, Privacy, Resources and About into one searchable panel. Type **downloads** or **permissions** and press Enter to jump to that section. Search engine changes apply immediately. Save or cancel appearance previews before opening a tool.

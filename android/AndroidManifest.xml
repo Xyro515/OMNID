@@ -1,0 +1,21 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="app.omnid.browser.preview">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <application android:name=".BrowserApp" android:label="OMNID Preview" android:icon="@drawable/mark"
+        android:theme="@style/BrowserTheme" android:allowBackup="false" android:usesCleartextTraffic="false"
+        android:enableOnBackInvokedCallback="true" android:hardwareAccelerated="true">
+        <activity android:name=".Browser" android:exported="true" android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity android:name=".Work" android:exported="false" android:process=":work"
+            android:taskAffinity="app.omnid.browser.preview.work" android:launchMode="singleTask"
+            android:label="OMNID Work" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"/>
+    </application>
+</manifest>

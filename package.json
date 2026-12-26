@@ -5,6 +5,8 @@
   "main": "src/main.cjs",
   "scripts": {
     "start": "electron .",
+    "build:exe": "node scripts/windows/setup.cjs",
+    "build:apk": "node scripts/android/build.cjs",
     "build:windows": "node scripts/windows/build.cjs --unsigned",
     "build:release": "node scripts/windows/build.cjs --release",
     "test:installer": "node --test tests/msi.test.cjs tests/packaging.test.cjs",
