@@ -28,6 +28,71 @@ function freshState() {
 }
 
 const { openStore } = require('../src/storage.cjs');
+const { createIconCache } = require('../src/icon-cache.cjs');
+
+test('lazy site pixels are bound to workspace, tab and origin, without storing a full URL', t => {
+  const directory = profile(t);
+  const storage = {
+    isEncryptionAvailable: () => true,
+    encryptString: text => {
+      assert.ok(!text.includes('private-path'));
+      return Buffer.from(text).reverse();
+    },
+    decryptString: bytes => bytes.reverse().toString(),
+  };
+  const state = freshState();
+  const owner = state.workspaces[0];
+  const tab = owner.tabs[0];
+  tab.url = 'https://example.org/private-path?secret';
+  const cache = createIconCache(directory, storage, () => state);
+  tab.favicon = new Uint8Array(4096).fill(45);
+  tab.iconRevision = 3;
+  cache.flush();
+  const restorePixels = (workspaceId, id, url) => {
+    const restored = { id, url };
+    createIconCache(directory, storage, () => ({ workspaces: [{ id: workspaceId, tabs: [restored] }] }));
+    return restored.favicon;
+  };
+  const origin = 'https://example.org/';
+  assert.deepEqual(restorePixels(owner.id, tab.id, origin), tab.favicon);
+  assert.equal(restorePixels(randomUUID(), tab.id, origin), undefined);
+  assert.equal(restorePixels(owner.id, randomUUID(), origin), undefined);
+  assert.equal(restorePixels(owner.id, tab.id, 'https://other.test/'), undefined);
+  owner.deleting = true;
+  cache.flush();
+  assert.equal(restorePixels(owner.id, tab.id, origin), undefined);
+  fs.writeFileSync(path.join(directory, 'tab-icons.bin'), 'bad');
+  assert.equal(restorePixels(owner.id, tab.id, origin), undefined);
+  assert.equal(createIconCache(directory, undefined, () => state), undefined);
+});
+
+test('lazy site pixels survive a restart with 513 open tabs', t => {
+  const directory = profile(t);
+  const storage = {
+    isEncryptionAvailable: () => true,
+    encryptString: text => Buffer.from(text).reverse(),
+    decryptString: bytes => bytes.reverse().toString(),
+  };
+  const state = freshState();
+  const owner = state.workspaces[0];
+  owner.tabs = Array.from({ length: 513 }, (_, index) => ({
+    ...newTab(),
+    url: `https://site-${index}.example.org/`,
+    favicon: new Uint8Array(4096).fill(1 + index % 255),
+    iconRevision: 1,
+  }));
+  createIconCache(directory, storage, () => state).flush();
+
+  const tabs = owner.tabs.map(({ id, url }) => ({ id, url }));
+  createIconCache(directory, storage, () => ({ workspaces: [{ id: owner.id, tabs }] }));
+  assert.deepEqual(tabs.at(-1).favicon, owner.tabs.at(-1).favicon, 'the 513th tab keeps its pixels');
+  assert.deepEqual(tabs.map(tab => tab.favicon), owner.tabs.map(tab => tab.favicon));
+
+  // A tab closed just before a crash can still occupy a slot in the previous batch.
+  const survivors = tabs.slice(1).map(({ id, url }) => ({ id, url }));
+  createIconCache(directory, storage, () => ({ workspaces: [{ id: owner.id, tabs: survivors }] }));
+  assert.deepEqual(survivors.at(-1).favicon, owner.tabs.at(-1).favicon, 'restore past a stale batch boundary');
+});
 
 function inspect(directory, query) {
   const db = new DatabaseSync(path.join(directory, 'workspaces.sqlite'));

@@ -1,5 +1,7 @@
 const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, safeStorage, screen, session } = require('electron');
 const { openStore } = require('./storage.cjs');
+const { createIconCache } = require('./icon-cache.cjs');
+let iconCache;
 const { createServices } = require('./services.cjs');
 const { createResourceSampler } = require('./resources.cjs');
 const { createUpdater } = require('./windows-update.cjs');
@@ -71,6 +73,7 @@ function save(nextState) {
     })),
   });
   unsaved = false;
+  iconCache?.schedule();
 }
 
 function reportWriteFailure() {
@@ -345,7 +348,10 @@ function tabView(workspace, tab) {
   contents.on('media-paused', () => { activity.playing = Math.max(0, activity.playing - 1); });
   protect(contents, workspace, partition);
   bindShortcuts(contents);
-  trackIcon(contents, tab, isLive, publish);
+  trackIcon(contents, tab, isLive, () => {
+    iconCache?.schedule();
+    publish();
+  });
   contents.on('focus', () => {
     if (!managing && companion === view && isLive() && workspace === currentWorkspace()) {
       if (!perform('select', tab.id)) visible?.webContents.focus();
@@ -821,6 +827,10 @@ function changeTab(workspace, name, arg) {
       const tab = newTab();
       if (source) {
         Object.assign(tab, { url: source.url, title: source.title });
+        if (source.favicon && !source.error) {
+          tab.favicon = source.favicon;
+          tab.iconRevision = source.iconRevision;
+        }
         if (previousURLs.has(source)) previousURLs.set(tab, previousURLs.get(source));
         tabs.splice(Math.max(index + 1, pinnedCount(workspace)), 0, tab);
       } else tabs.push(tab);
@@ -1133,6 +1143,7 @@ async function start() {
   await app.whenReady();
   store = openStore(app.getPath('userData'), freshState, pathStorage);
   state = { ...store.state, appearance: store.appearance };
+  iconCache = createIconCache(app.getPath('userData'), pathStorage, () => state);
   services = createServices({
     library: store.library,
     currentPage: workspace => {
@@ -1152,6 +1163,7 @@ async function start() {
   });
   app.once('will-quit', () => {
     const saved = !unsaved || trySave(state);
+    iconCache?.flush();
     const windowSaved = !pendingWindowBounds || trySaveWindow(pendingWindowBounds);
     let downloadsSaved = false;
     try {

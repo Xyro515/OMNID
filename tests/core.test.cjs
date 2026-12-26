@@ -62,6 +62,168 @@ for (const fullNavigation of [false, true]) {
   });
 }
 
+test('favicon is reacquired after same-site navigation without a second favicon event', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tab = { url: 'http://127.0.0.1:3000/page' };
+  const logo = 'http://127.0.0.1:3000/logo.svg';
+  const pixels = new Uint8Array(4096).fill(42);
+  const fetch = t.mock.fn(async () => new Response('<svg/>', { headers: { 'Content-Type': 'image/svg+xml' } }));
+  const execute = t.mock.fn(async () => pixels.buffer);
+  const contents = Object.assign(new EventEmitter(), {
+    getURL: () => tab.url,
+    isDestroyed: () => false,
+    session: { fetch },
+    executeJavaScriptInIsolatedWorld: execute,
+  });
+  const publish = t.mock.fn();
+  trackIcon(contents, tab, () => true, publish);
+
+  contents.emit('page-favicon-updated', {}, [logo]);
+  contents.emit('did-finish-load');
+  t.mock.timers.tick(80);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(tab.favicon, pixels);
+  const previousRevision = tab.iconRevision;
+
+  tab.url = 'http://127.0.0.1:3000/updated';
+  contents.emit('did-navigate', {}, tab.url);
+  assert.equal(tab.favicon, undefined);
+  execute.mock.mockImplementationOnce(async (world, [{ code }]) => {
+    assert.equal(world, 1001);
+    const document = { getElementsByTagName: () => [{ rel: 'shortcut ICON', href: logo, getAttribute: () => '/logo.svg' }] };
+    return compileFunction('return ' + code, ['document'])(document);
+  });
+  contents.emit('did-finish-load');
+  t.mock.timers.tick(80);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [logo, logo]);
+  assert.deepEqual(tab.favicon, pixels);
+  assert.ok(tab.iconRevision > previousRevision);
+  assert.equal(publish.mock.callCount(), 2);
+
+  contents.emit('destroyed');
+  assert.deepEqual(tab.favicon, pixels);
+  assert.ok(tab.iconRevision > previousRevision);
+  assert.equal(publish.mock.callCount(), 2);
+});
+
+for (const protocol of ['http:', 'https:']) {
+  test(`favicon falls back to the page origin after unusable icon candidates on ${protocol}`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const origin = protocol + '//example.test';
+    const tab = { url: origin + '/docs/page' };
+    const pixels = new Uint8Array(4096).fill(42);
+    const fetch = t.mock.fn(async url => url === origin + '/favicon.ico'
+      ? new Response(Uint8Array.of(1))
+      : new Response('', { status: 404 }));
+    const contents = Object.assign(new EventEmitter(), {
+      getURL: () => tab.url,
+      isDestroyed: () => false,
+      session: { fetch },
+      executeJavaScriptInIsolatedWorld: t.mock.fn(async () => pixels.buffer),
+    });
+    const publish = t.mock.fn();
+    trackIcon(contents, tab, () => true, publish);
+    contents.executeJavaScriptInIsolatedWorld.mock.mockImplementationOnce(async () => [
+      'http://example.test:8080/other.png',
+      'http://example.test/declared.png',
+      'data:text/html,not-an-image',
+    ]);
+
+    contents.emit('page-favicon-updated', {}, ['file:///private/favicon.png']);
+    contents.emit('did-finish-load');
+    t.mock.timers.tick(80);
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(80);
+    await new Promise(resolve => setImmediate(resolve));
+
+    const expected = protocol === 'http:' ? ['http://example.test/declared.png'] : [];
+    assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [...expected, origin + '/favicon.ico']);
+    for (const { arguments: [, options] } of fetch.mock.calls) {
+      assert.equal(options.credentials, 'omit');
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.referrerPolicy, 'no-referrer');
+    }
+    assert.deepEqual(tab.favicon, pixels);
+    assert.equal(publish.mock.callCount(), 1);
+  });
+}
+
+test('favicon accepts bounded inline image bytes without a session request', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tab = { url: 'https://example.test/' };
+  const pixels = new Uint8Array(4096).fill(42);
+  const fetch = t.mock.fn();
+  const execute = t.mock.fn(async (world, [{ code }]) => {
+    assert.equal(world, 1001);
+    const createImageBitmap = async blob => {
+      assert.equal(blob.type, 'image/png');
+      assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), Uint8Array.of(255, 1));
+      return {};
+    };
+    const context = { drawImage() {}, getImageData: () => ({ data: pixels }) };
+    const document = { createElement: () => ({ getContext: () => context }) };
+    const browserBytes = { fromBase64: value => Uint8Array.from(Buffer.from(value, 'base64')) };
+    return compileFunction('return ' + code, ['createImageBitmap', 'document', 'Uint8Array'])(
+      createImageBitmap, document, browserBytes,
+    );
+  });
+  const contents = Object.assign(new EventEmitter(), {
+    getURL: () => tab.url,
+    isDestroyed: () => false,
+    session: { fetch },
+    executeJavaScriptInIsolatedWorld: execute,
+  });
+  const publish = t.mock.fn();
+  trackIcon(contents, tab, () => true, publish);
+
+  contents.emit('page-favicon-updated', {}, [
+    'data:image/png;base64,' + 'A'.repeat(32768),
+    'data:image/png;base64,****',
+    'data:image/png,%FF%01#ignored',
+  ]);
+  t.mock.timers.tick(80);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(execute.mock.callCount(), 1);
+  assert.ok(tab.favicon);
+  assert.deepEqual(tab.favicon, pixels);
+  assert.equal(publish.mock.callCount(), 1);
+
+  contents.emit('page-favicon-updated', {}, ['data:image/png;base64,/wE%3D']);
+  t.mock.timers.tick(80);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(execute.mock.callCount(), 2);
+  assert.ok(tab.favicon);
+  assert.deepEqual(tab.favicon, pixels);
+});
+
+test('destroyed tab discards in-flight favicon discovery', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tab = { url: 'https://example.test/' };
+  const discovery = Promise.withResolvers();
+  const fetch = t.mock.fn();
+  const execute = t.mock.fn(() => discovery.promise);
+  const contents = Object.assign(new EventEmitter(), {
+    getURL: () => tab.url,
+    isDestroyed: () => false,
+    session: { fetch },
+    executeJavaScriptInIsolatedWorld: execute,
+  });
+  const publish = t.mock.fn();
+  trackIcon(contents, tab, () => true, publish);
+
+  contents.emit('did-finish-load');
+  t.mock.timers.tick(80);
+  assert.equal(execute.mock.callCount(), 1);
+  contents.emit('destroyed');
+  discovery.resolve(['https://example.test/late.png']);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(publish.mock.callCount(), 0);
+});
+
 test('empty and unsupported addresses cause no navigation or search', () => {
   for (const input of [
     '  ', 'file:///synthetic', 'javascript:alert(1)', 'myapp://callback',

@@ -121,7 +121,8 @@ header { margin-left: var(--rail); height: var(--chrome); background: var(--pane
 .tab .choose span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tab.pinned .choose { justify-content: center; gap: 4px; color: #d3c3ff; font-weight: 650; }
 .tab .choose svg, .tab .choose img { width: 16px; height: 16px; }
-.tab .choose[aria-busy="true"] :is(svg, img) { animation: pulse .7s infinite alternate; }
+.tab .choose[aria-busy="true"] :is(svg, img, canvas) { animation: pulse .7s infinite alternate; }
+.choose[data-mark="moon"] canvas { opacity: .65; }
 @keyframes pulse { to { opacity: .35; } }
 .tab .close { color: inherit; width: 24px; height: 24px; border-radius: 6px; }
 .close svg { width: 15px; height: 15px; }

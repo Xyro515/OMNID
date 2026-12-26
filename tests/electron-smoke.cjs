@@ -21,6 +21,13 @@ async function run() {
   const organization = process.argv.includes('--organization')
   const security = process.argv.includes('--security')
   const iconServer = organization && http.createServer((req, res) => {
+    if (req.url === '/without-link') return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<title>No link</title>')
+    if (req.url === '/favicon.ico') {
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJklEQVR4nO3NsQkAAAjAsP7/tF7hIASyp6ZbAoFAIBAIBAKB4EuwNof8LkGrxSIAAAAASUVORK5CYII=', 'base64')
+      const header = Buffer.from([0,0,1,0,1,0,32,32,0,0,1,0,24,0,0,0,0,0,22,0,0,0])
+      header.writeUInt32LE(png.length, 14)
+      return res.writeHead(200, { 'Content-Type': 'image/x-icon' }).end(Buffer.concat([header, png]))
+    }
     if (req.url !== '/icon.png') return res.writeHead(404).end()
     res.writeHead(200, { 'Content-Type': 'image/png' })
     res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJklEQVR4nO3NsQkAAAjAsP7/tF7hIASyp6ZbAoFAIBAIBAKB4EuwNof8LkGrxSIAAAAASUVORK5CYII=', 'base64'))

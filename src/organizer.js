@@ -1,5 +1,6 @@
 function siteIcon(tab, fallback) {
-  if (!tab.favicon || tab.favicon.byteLength !== 4096 || tab.error || tab.suspended) return icon(fallback);
+  if (tab.error) return icon('warning');
+  if (tab.favicon?.byteLength !== 4096) return icon(tab.suspended ? 'moon' : fallback);
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 32;
   canvas.setAttribute('aria-hidden', 'true');
@@ -85,7 +86,7 @@ function createOrganizer() {
       text.textContent = (workspace.emoji?.[tab.id] || '') + ' ' + title;
       const host = document.createElement('small');
       host.textContent = tab.url === 'about:blank' ? 'New tab' : new URL(tab.url).host;
-      pick.append(siteIcon(tab, tab.url === 'about:blank' ? 'brand' : 'globe'), text, host);
+      pick.append(siteIcon(tab, tab.pinned ? 'pin' : tab.url === 'about:blank' ? 'brand' : 'globe'), text, host);
       const edit = button('edit-tab-' + tab.id, 'Organize ' + title, () => {
         cursor = choices.indexOf(tab);
         tools(tab.id);

@@ -186,7 +186,7 @@ function renderTabs(changed) {
     choice.setAttribute('aria-selected', String(selected));
     const badge = workspace.emoji?.[tab.id];
     const title = (badge ? badge + ' ' : '') + (tab.url === 'about:blank' ? 'New tab' : tab.title || tab.url);
-    const mark = tab.suspended ? 'moon' : tab.pinned ? 'pin' : tab.error ? 'warning' : tab.url === 'about:blank' ? 'brand' : 'globe';
+    const mark = tab.error ? 'warning' : tab.suspended ? 'moon' : tab.pinned ? 'pin' : tab.url === 'about:blank' ? 'brand' : 'globe';
     const action = recoveryMessages[tab.error]?.action;
     const label = (tab.suspended ? 'Suspended · ' : '') + (tab.pinned ? 'Pinned · ' : '') + title + (action ? ' · ' + action : '');
     if (choice.iconRevision !== tab.iconRevision || !choice.firstChild || choice.title !== label || choice.dataset.mark !== mark) {
@@ -195,8 +195,9 @@ function renderTabs(changed) {
       choice.setAttribute('aria-label', label);
       choice.dataset.mark = mark;
       const text = document.createElement('span');
-      text.textContent = tab.pinned ? badge || (tab.favicon ? '' : Array.from(title)[0].toUpperCase()) : title;
-      choice.replaceChildren(siteIcon(tab, mark), text);
+      const logo = siteIcon(tab, mark);
+      text.textContent = tab.pinned ? badge || (logo.localName === 'canvas' ? '' : Array.from(title)[0].toUpperCase()) : title;
+      choice.replaceChildren(logo, text);
     }
     choice.setAttribute('aria-busy', String(!!tab.loading));
     close.hidden = !!tab.pinned;

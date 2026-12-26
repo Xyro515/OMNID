@@ -14,7 +14,9 @@ Press **Ctrl+Shift+A** or use the magnifying glass beside the new-tab button. Th
 
 ## Site icons
 
-OMNID uses the favicon supplied by each page. It requests icons through the owning workspace without credentials or redirects. It accepts HTTPS and local loopback HTTP fixtures, tries up to five candidates and limits each response to 256 KiB within a 2.5-second request window. The page decodes the image in an isolated JavaScript context. The shell draws a 32 × 32 pixel buffer at 16 CSS pixels. Icons are transient and load again when a restored tab opens. Sites without a usable icon, including those whose content policy blocks decoding, keep a fallback.
+OMNID uses the site's own icon in the horizontal and vertical tab strips, pinned tabs and tab search. It checks page icons and the site's conventional `/favicon.ico` location. Requests use the owning workspace without credentials or redirects. The shell draws a 32 × 32 pixel buffer at 16 CSS pixels. Sites without a usable icon keep a fallback.
+
+Version 0.1.2 keeps the icon when a tab is suspended. When Windows encryption is available, OMNID saves thumbnails in batches in `tab-icons.bin` beside the workspace database. Each thumbnail matches a workspace, tab and origin. Restoring a background icon requires no page load. Tabs saved by earlier versions need a first visit to collect their icons.
 
 ## Profile compatibility
 

@@ -9,7 +9,7 @@ const { environment, powershell, thumbprint, trust, upgradeCode, versionNumber }
 const root = path.resolve(__dirname, '../..');
 const runtime = path.join(root, 'node_modules/electron/dist');
 const sources = [
-  'favicon.cjs', 'organization.cjs', 'organizer.css', 'organizer.js', 'appearance.cjs', 'brand/omnid-mark.png', 'brand/omnid-primary.png', 'core.cjs', 'index.html',
+  'favicon.cjs', 'icon-cache.cjs', 'organization.cjs', 'organizer.css', 'organizer.js', 'appearance.cjs', 'brand/omnid-mark.png', 'brand/omnid-primary.png', 'core.cjs', 'index.html',
   'landscape.js', 'library-store.cjs', 'library.css', 'library.js', 'main.cjs', 'manager.css',
   'manager.js', 'preload.cjs', 'resources.cjs', 'resources.css', 'resources.js', 'services.cjs',
   'settings.css', 'settings.js', 'storage.cjs', 'style.css', 'ui.js', 'windows-update.cjs',

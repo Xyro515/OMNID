@@ -47,6 +47,10 @@ async function check() {
       await until('load ' + url, () => views().some(view => view.webContents.getURL() === origin + url && !view.webContents.isLoading()))
     }
     await command('workspace', b.id)
+    await views()[0].webContents.loadURL(iconOrigin + '/without-link')
+    await until('default ICO on a page without a link', () => evaluate(
+      'document.querySelector(".tab.active canvas")?.getContext("2d").getImageData(8,8,1,1).data.join(",") === "0,255,0,255"'
+    ))
     await navigate('/other')
     await command('workspace', a.id)
     await navigate('/one')
@@ -139,6 +143,8 @@ async function check() {
     await until('green cross-origin PNG favicon in search', () => greenIcon('#org-results canvas'))
     await evaluate("document.getElementById('tab-search').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))")
     await until('search result', async () => (await first()).active === second && views().length === 1)
+    const icons = () => evaluate('window.browser.command("get").then(s => s.workspaces[0].tabs.map(t => t.favicon?.byteLength || 0))')
+    await until('all three tabs have site pixels', async () => (await icons()).every(size => size === 4096))
     fs.writeFileSync(file, JSON.stringify([a.active,second,third]))
   } else {
     const ids = JSON.parse(fs.readFileSync(file))
@@ -149,7 +155,13 @@ async function check() {
     assert.equal(a.groups[0].collapsed, true)
     assert.equal(a.emoji[ids[2]], '⭐')
     assert.equal(a.vertical, true)
+    for (const index of [0, 2]) {
+      assert.deepEqual(await evaluate(`window.browser.command('get').then(s => Array.from(s.workspaces[0].tabs[${index}].favicon || []).slice(0, 4))`), [255, 0, 0, 255],
+        'dormant tab should keep its own site icon across restart')
+    }
+    assert.equal(views().length, 1)
     assert.equal(await organize('ungroup', { id: a.groups[0].id }), true)
+    await until('restored vertical tab icons', () => evaluate('document.querySelectorAll(".tab:not(.active) canvas").length === 2'))
     assert.equal(await organize('vertical', { value: false }), true)
     assert.equal(views()[0].getBounds().x, 68)
     assert.deepEqual((await first()).tabs.map(t => t.id), ids)

@@ -103,13 +103,17 @@ async function smoke() {
   const hits = [];
   let owner;
   const server = http.createServer((req, res) => {
+    if (req.url === '/site.svg') {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
+      return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="red"/></svg>');
+    }
     if (req.url !== '/') return res.writeHead(404).end();
     hits.push(req.headers.cookie || '');
     res.writeHead(200, {
       'Set-Cookie': 'test=' + owner + '; Max-Age=3600; Path=/',
       'Content-Type': 'text/html', 'Cache-Control': 'no-store',
     });
-    res.end('<title>Package test</title><p>Local session fixture</p>');
+    res.end('<title>Package test</title><link rel="icon" href="/site.svg"><p>Local session fixture</p>');
   });
   try {
     const exe = extract(temp);
@@ -136,6 +140,8 @@ async function smoke() {
       owner = workspaces[index].name;
       hits.length = 0;
       await launch(exe, profile, hits, cookie);
+      const thumbnails = fs.readFileSync(path.join(profile, 'tab-icons.bin'));
+      assert.ok(thumbnails.length > 0 && !thumbnails.includes(origin), 'Expected protected site thumbnails');
       console.log('Packaged launch passed for ' + owner + (cookie ? ' with persistent cookies' : ' with an empty partition'));
     }
   } finally {

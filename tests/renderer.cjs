@@ -146,7 +146,8 @@ function fixture(forceReducedMotion) {
     try {
       check(find('#tabs').textContent.includes(tab.title) && !find('#tabs i'), 'title was not literal')
       check(find('#resources-btn')?.offsetWidth, 'missing resource monitor')
-      state.workspaces[0].tabs.push({ ...tab, id: 'sleep', title: '<b>Quiet</b>' + 'x'.repeat(180) },
+      state.workspaces[0].tabs.push({ ...tab, id: 'sleep', title: '<b>Quiet</b>' + 'x'.repeat(180),
+        favicon: new Uint8Array(4096).fill(255), iconRevision: 123 },
         { ...tab, id: 'playing' })
       window.publish(state)
       const monitor = find('#resource-monitor')
@@ -206,6 +207,7 @@ function fixture(forceReducedMotion) {
       click('#resource-tabs [data-action=suspendTab]')
       await managerReady(() => !!find('#resource-tabs [data-state=suspended]'))
       check(find('#tab-sleep').dataset.mark === 'moon', 'missing suspension indicator')
+      check(find('#tab-sleep canvas')?.width === 32, 'suspending removed the site icon')
       metricsFail = true
       await monitorTick()
       check(!find('#resource-tabs tr') && !find('#resource-empty').hidden, 'failed sample retained old rows')
