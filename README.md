@@ -1,5 +1,7 @@
 # OMNID Web Browser
 
+[Phase 12](docs/phase-12.md) adds workspace Speed Dial, live wallpaper and an optional game hub under **Settings → New tab**. Under **Appearance**, choose interface sounds, local music, cursor style, page filters and built-in theme packs.
+
 **Settings** (Ctrl+,) brings Appearance, New tab, Workspaces, Library, Privacy, Resources and About into one searchable panel. Type **downloads** or **permissions** and press Enter to jump to that section. Search engine changes apply immediately. Save or cancel appearance previews before opening a tool.
 
 **Private windows** (Ctrl+Shift+N) use the regular tab strip, address bar, theme and new-tab page. The Private badge stays visible while you browse. Tabs and popups share one temporary session per private window. Closing the last tab ends that session. Files you save remain on disk.
@@ -8,7 +10,7 @@
 
 [Phase 10](docs/phase-10.md) adds **Ctrl+Shift+A** to find and organize tabs in your workspace. Group tabs, add emoji, switch to a vertical strip or compare two pages side by side. Press **F6** to switch panes. Regular and pinned tabs show the site's favicon when available.
 
-**Profile upgrade** — OMNID 0.1.1 upgrades saved profiles to SQLite schema v4. Older builds cannot read that schema. Keep a closed-profile backup if you plan to downgrade.
+**Profile upgrade** — OMNID 0.1.5 upgrades saved profiles to SQLite schema v5. Older builds cannot read that schema. Keep a closed-profile backup if you plan to downgrade.
 
 [Phase 09](docs/phase-09.md) adds a per-user Windows x64 MSI and local update checks in **Settings → About**. The current build is unsigned and for testing only. Use `npm.cmd run build:windows` followed by `npm.cmd run test:package` to build and test without installing.
 
@@ -89,7 +91,7 @@ Run `npm.cmd run phase03:auth` for the [two-workspace setup check](docs/phase-03
 
 OMNID opens the active tab and loads the other tabs as you select them. After an unexpected exit, the current site waits for **Restore tab**. If one page crashes, use **Reload tab** or **Ctrl+R**. Forms and unsaved edits may be lost.
 
-The main process saves workspace and tab metadata, search preference, window bounds, appearance and library records in `workspaces.sqlite` in the Electron profile. Phase 06 upgrades the database to version 3 on first launch. Older builds cannot read it. Chromium keeps cookies and site storage in a separate persistent partition for each workspace ID. Keep the profile private.
+The main process saves workspace and tab metadata, search preference, window bounds, appearance and library records in `workspaces.sqlite` in the Electron profile. Phase 12 adds workspace personalization records. Chromium keeps cookies and site storage in a separate persistent partition for each workspace ID. Keep the profile private.
 
 On first use, OMNID imports any valid `workspaces.json` once and leaves that file unchanged. The old file can still contain personal information. Keep `workspaces.sqlite.cutover` with the database. If startup reports a storage problem, close the app and follow the [recovery guidance](docs/phase-04.md#when-storage-is-unavailable). Removing individual files or opening the profile in an older version can make workspaces inaccessible or bring back stale data.
 

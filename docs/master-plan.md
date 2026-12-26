@@ -2,7 +2,7 @@
 
 > Original desktop browser with traditional Chrome-style browsing, Opera GX-inspired visuals and independent Google account workspaces.
 
-**Windows 11 roadmap · December 2026.** Phases 00–07 are complete. [Phase 08](phase-08.md) passed offline regression testing with static analysis outstanding. [Phase 09](phase-09.md) has a tested unsigned x64 package and local update flow. Production signing and installed upgrade testing remain open.
+**Windows 11 roadmap · December 2026.** Phases 00–07 are complete. [Phase 08](phase-08.md) passed offline regression testing with static analysis outstanding. [Phase 09](phase-09.md) has a tested unsigned x64 package and local update flow. Production signing and installed upgrade testing remain open. [Phase 12](phase-12.md) is included in the 0.1.5 test build.
 
 **Opera GX feature roadmap** — [Follow-up phases](#follow-up-phases) · [8 priority features](#priority-features) · [Additional features](#additional-features) · [Release checks](#release-checks)
 
@@ -158,6 +158,7 @@ This table describes the original data model. The current implementation stores 
 | permissions | Workspace ID, origin, permission, decision |
 | preferences | Browser settings |
 | themes | Appearance settings |
+| workspace_personalization | Workspace-owned shortcuts, site exceptions and customization preferences |
 | restore_state | Window and tab state |
 
 Use foreign keys and transactions; index workspace IDs. Keep authentication cookies and website storage in engine-managed partitions, not SQLite. Do not store raw passwords or duplicate authentication tokens. Back up metadata with explicit user consent; exclude session secrets by default.
@@ -197,13 +198,13 @@ The original estimate of 37–71 development days assumes one AI-assisted develo
 
 ### Follow-up phases
 
-[Phase 10](phase-10.md) and [Phase 11](phase-11.md) are implemented in the 0.1.3 test build. Phases 12, 13 and 14 remain proposed and are arranged by priority. The [priority features](#priority-features) and [additional features](#additional-features) below share these phase numbers.
+[Phase 10](phase-10.md), [Phase 11](phase-11.md) and [Phase 12](phase-12.md) are implemented in the 0.1.5 test build. Phases 13 and 14 remain proposed and are arranged by priority. The [priority features](#priority-features) and [additional features](#additional-features) below share these phase numbers.
 
 | Phase | Deliverable | Priority | Starting point |
 |---|---|---|---|
 | 10 | Tab organization and split views | Complete | Workspace-owned tabs, saved order and active view |
 | 11 | Privacy tools and browser profiles | Implemented in test build | Session partitions, permission controls and Phase 08 isolation tests |
-| 12 | Personalization and gaming | Medium | Appearance settings, local new tab and reduced motion |
+| 12 | Personalization and gaming | Implemented in test build | Appearance settings, local new tab and reduced motion |
 | 13 | Resource controls | Advanced research | Phase 07 measurements and suspension safeguards |
 | 14 | Device sync and sharing feasibility | Advanced research | Explicit device pairing, data selection and conflict handling |
 
@@ -286,7 +287,7 @@ OMNID is a Windows-first Electron and Chromium browser with an original interfac
 
 ### Priority features
 
-The five Phase 10 and 11 priority items are implemented in the test build. Three remain pending. Advanced items require evidence that they work safely on Windows before scheduling implementation. Opera GX names identify reference features. OMNID uses its own interface, assets and names.
+The six Phase 10–12 priority items are implemented in the test build. Two remain in research. Advanced items require evidence that they work safely on Windows before scheduling implementation. Opera GX names identify reference features. OMNID uses its own interface, assets and names.
 
 #### High priority
 
@@ -315,7 +316,7 @@ The five Phase 10 and 11 priority items are implemented in the test build. Three
 
 ### Additional features
 
-Vertical tabs, tab emoji, local profiles, the data cleaner and the panic button are implemented in the test build. The remaining features are pending. The network limiter and device sharing require the corresponding feasibility checks in Phases 13 and 14. Existing quick links and manual tab suspension remain available independently.
+The test build includes the Phase 10–12 features below. The game hub uses external collections that open on request and includes an offline puzzle. The network limiter and device sharing require the corresponding feasibility checks in Phases 13 and 14. Existing quick links and manual tab suspension remain available independently.
 
 | Phase | Feature | Acceptance check |
 |---|---|---|

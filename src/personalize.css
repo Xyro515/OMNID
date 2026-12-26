@@ -1,0 +1,59 @@
+/* Keep the wallpaper still behind a page or dialog. Only composite the star layer. */
+#home::before, #newtab-preview::after {
+  content: ""; display: none; position: absolute; inset: -60px; pointer-events: none;
+  background: radial-gradient(circle at 15% 40%, #fff 0 1px, transparent 2px) 0 0/97px 89px,
+    radial-gradient(circle at 60% 10%, #c7faff 0 1.5px, transparent 2.5px) 0 0/173px 157px;
+  mask-image: linear-gradient(#000, transparent 85%);
+  z-index: 0;
+}
+#home::before { z-index: 1; }
+#home > :not(canvas) { z-index: 2; }
+#newtab-preview::after { z-index: -1; }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-live]:not([data-reduce-motion],[data-battery],[data-inactive]) #home::before,
+  :root[data-live]:not([data-reduce-motion],[data-battery],[data-inactive]) #newtab-preview::after {
+    display: block; animation: starlight 12s ease-in-out infinite alternate;
+  }
+  :root[data-paused] #home::before, body:has(dialog[open]) #home::before { display:none !important; }
+}
+@keyframes starlight {
+  from { transform: translate(-24px, 16px); opacity: .34; }
+  to { transform: translate(24px, -28px); opacity: .92; }
+}
+[data-cursor=cross] :is(button, summary, select) { cursor: crosshair; }
+[data-cursor=pointer] :is(button, summary, select) { cursor: url(arrow.svg) 2 2, pointer; }
+.extras { border-top: 1px solid var(--line); padding-bottom: 6px; }
+.extras summary { cursor:pointer; padding: 14px 0; font-weight:600; }
+.extras p, #game-hub p { color:var(--muted); font-size:13px; line-height:1.5; }
+.extras button, #game-hub button:not(#gaming-close), #gaming-open {
+  background:var(--raised); color:var(--ink); padding:0 12px; width:auto; font-size:13px;
+}
+.extras button:enabled:hover, #game-hub button:enabled:hover, #gaming-open:hover { background:var(--accent-soft); color:var(--accent-text); }
+.extras input:focus-visible, summary:focus-visible { outline:2px solid var(--focus-ring); outline-offset:-2px; }
+#site-exceptions button { max-width:100%; word-break:break-all; height:auto; padding:8px; }
+#tile-rows > div { display:grid; grid-template-columns: minmax(0, 1fr) repeat(3,34px); gap:6px; padding:12px; background:var(--panel); border-radius:12px; margin-bottom:10px; }
+#tile-rows input { background:var(--field); border:1px solid var(--border); border-radius:8px; min-width:0; font-size:13px; padding:8px; }
+#tile-rows input:not(:first-child) { grid-column:1/-1; }
+#tile-rows button { grid-row:1; font-size:18px; width:34px; }
+#tile-rows input:first-child { grid-area:1/1; }
+#player { display:block; width:100%; margin:12px 0; }
+#music-file { width:100%; font-size:13px; }
+.owner-note { font-size:15px; color:var(--accent-text); overflow-wrap:anywhere; }
+#links { overflow-x:auto; justify-content:safe center; scrollbar-width:thin; }
+#links strong { max-width:100%; font-weight:500; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#links span { font-size:21px; font-weight:600; }
+#gaming-open { position:absolute; top:12px; right:14px; gap:7px; background:#151325e6; border:1px solid #ffffff36; }
+#gaming-open svg { color:var(--accent-text); width:17px; }
+#game-hub { inset:42px 0 0; max-height:calc(100vh - 72px); overflow:auto; }
+#gaming-close { float:right; }
+#game-collections { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+#game-collections button { flex-direction:column; align-items:start; gap:4px; height:58px; font-weight:600; }
+#game-collections small { color:var(--muted); }
+#game-board { display:grid; grid-template-columns:repeat(3, 46px); gap:6px; margin-bottom:14px; }
+#game-board button { height:46px; }
+#game-board button[aria-pressed=true] { background:var(--accent); color:var(--accent-ink); }
+#game-score { padding-left:12px; font-size:13px; }
+@media(max-height:520px) {
+  #gaming-open { top:7px; right:8px; }
+  #links button { height:74px; }
+}

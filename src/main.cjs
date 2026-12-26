@@ -1,3 +1,5 @@
+const { powerMonitor } = require('electron');
+const { defaults, parsePersonalization } = require('./personalization.cjs');
 const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, safeStorage, screen, session } = require('electron');
 const { openStore } = require('./storage.cjs');
 const { openProfiles, createFilter } = require('./privacy.cjs');
@@ -391,6 +393,7 @@ function tabView(workspace, tab) {
     replay = null;
     const persist = previousURLs.delete(tab) || tab.url !== url || lastError !== null;
     tab.url = url;
+    if (!sameDocument) stylePage(contents, workspace, url);
     tab.title = tabTitle(url, contents.getTitle());
     lastError = null;
     updateHistory(tab, contents);
@@ -495,8 +498,47 @@ function validPair(workspace) {
       tab.url !== 'about:blank' && !suspensionClosing.has(views.get(id))));
 }
 
+const workspaceStyles = new WeakMap();
+const pageStyles = new WeakMap();
+function personalization(workspace) {
+  if (!workspaceStyles.has(workspace)) {
+    workspaceStyles.set(workspace, store.personalization?.(workspace.id) || defaults());
+  }
+  return workspaceStyles.get(workspace);
+}
+
+// Allow only packaged rules. Never interpret user input as CSS or JavaScript.
+function stylePage(contents, workspace, url) {
+  const settings = personalization(workspace);
+  const previous = pageStyles.get(contents);
+  const exempt = !url.startsWith('http') || settings.exceptions.includes(new URL(url).origin);
+  const filters = { none: '', warm: 'sepia(.26)', mono: 'grayscale(1)' };
+  const filter = exempt ? '' : filters[settings.shader];
+  const dark = !exempt && settings.dark;
+  const css = (dark ? `
+    :root { color-scheme: dark !important; }
+    html,body,main,article,section,form,dialog,table,td,th,pre,textarea,button,input,select,option {
+      background-color:#191a22 !important; color:#f4f4fa !important; border-color:#707385 !important;
+    }
+    a:any-link { color:#94caff !important; }
+    :focus-visible { outline:2px solid #73ebce !important; }
+  ` : '') + (filter ? 'html { filter:' + filter + ' !important; }' : '');
+  if (!css && !previous) return;
+  const token = {};
+  pageStyles.set(contents, token);
+  const remove = key => {
+    if (key && !contents.isDestroyed()) contents.removeInsertedCSS(key).catch(() => {});
+  };
+  remove(previous?.key);
+  if (css) contents.insertCSS(css, { cssOrigin: 'user' }).then(key => {
+    if (pageStyles.get(contents) === token) token.key = key;
+    else remove(key);
+  }).catch(() => {});
+}
+
 function shellState() {
-  return { ...state, split: validPair(currentWorkspace()) ? split : null };
+  return { ...state, personalization: personalization(currentWorkspace()),
+    onBattery: powerMonitor?.isOnBatteryPower() ?? false, split: validPair(currentWorkspace()) ? split : null };
 }
 
 function splitCommand(workspace, arg) {
@@ -715,7 +757,7 @@ async function retireWorkspace(workspace, deleting) {
       const { response } = await dialog.showMessageBox(win, {
         type: 'warning',
         message: 'Delete workspace ' + workspace.name + '?',
-        detail: 'This removes its tabs, library, permissions, sign-in sessions and other site data. Downloaded files stay on disk.',
+        detail: 'This removes its tabs, Speed Dial, settings, library, permissions, sign-in sessions and other site data. Downloaded files stay on disk.',
         buttons: ['Cancel', 'Delete'],
         defaultId: 0,
         cancelId: 0,
@@ -1005,8 +1047,38 @@ function privacyAction(name, arg, workspace) {
   return { ...filter.status(site), profiles: profiles.list(), current: profiles.current };
 }
 
+function applyAppearance() {
+  state.appearance = store.appearance;
+  if (process.platform === 'win32' && typeof win.setTitleBarOverlay === 'function') {
+    try {
+      win.setTitleBarOverlay(titleBarOverlay(state.appearance.theme));
+    } catch {
+      console.error('OMNID could not update the title bar appearance.');
+    }
+  }
+  publish();
+}
+
 function perform(name, arg) {
   if (name === 'split') return splitCommand(currentWorkspace(), arg);
+  if (name === 'personalize') {
+    const owner = currentWorkspace();
+    if (!managing || hidden() || workspaceChanges.has(owner.id) || !arg ||
+        Object.keys(arg).sort().join(',') !== 'appearance,value,workspaceId' ||
+        arg.workspaceId !== owner.id || !canRun(state, 'setAppearance', arg.appearance)) return false;
+    const value = parsePersonalization(arg.value);
+    if (!value) return false;
+    try {
+      store.savePersonalization(owner.id, value, arg.appearance);
+    } catch { return false; }
+    workspaceStyles.set(owner, value);
+    for (const tab of owner.tabs) {
+      const page = views.get(tab.id)?.webContents;
+      if (page && !page.isDestroyed()) stylePage(page, owner, page.getURL());
+    }
+    applyAppearance();
+    return value;
+  }
   if (!canRun(state, name, arg)) return false;
 
   const workspace = currentWorkspace();
@@ -1141,15 +1213,7 @@ function perform(name, arg) {
       } catch {
         return false;
       }
-      state.appearance = store.appearance;
-      if (process.platform === 'win32' && typeof win.setTitleBarOverlay === 'function') {
-        try {
-          win.setTitleBarOverlay(titleBarOverlay(state.appearance.theme));
-        } catch {
-          console.error('OMNID could not update the title bar appearance.');
-        }
-      }
-      publish();
+      applyAppearance();
       return true;
     case 'navigate': {
       const url = address(arg, state.searchEngine);
@@ -1312,6 +1376,7 @@ async function start() {
     securePreferences, recording: page => services.hasMediaAccess(page) || page.isBeingCaptured(),
     openPrivate: launchPrivate, quitting: () => Boolean(quitAttempt) });
   hidden = panic.hidden;
+  for (const event of ['on-ac', 'on-battery']) powerMonitor?.on(event, () => publish());
   function observeQuitVeto(event, preventedMeansVeto) {
     const attempt = quitAttempt;
     if (!attempt) return;

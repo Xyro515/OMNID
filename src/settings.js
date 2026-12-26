@@ -20,8 +20,8 @@ function createSettings(call) {
   };
   for (const tool of Object.values(tools)) dialog.append(tool.dialog);
   const terms = {
-    appearance: 'theme accent color density motion',
-    newtab: 'search engine google duckduckgo bing wallpaper background clock links new tab',
+    appearance: 'shader dark colors mods packs exceptions music sounds keyboard mute cursor theme accent color density motion',
+    newtab: 'speed dial links folder tiles shortcuts live gaming game hub search engine google duckduckgo bing wallpaper background clock links new tab',
     workspaces: 'account setup label archive restore delete',
     library: 'history bookmarks downloads permissions camera microphone notifications location',
     privacy: 'private window blocker ads trackers panic profiles cleaner clear data',
@@ -32,6 +32,11 @@ function createSettings(call) {
   let saved = defaults;
   let draft, opener, busy;
   let lastClock;
+  setupGameHub(call);
+  const personal = createPersonalization(call, pack => {
+    if (pack) fill({ ...draft, ...pack });
+    preview();
+  }, notice);
 
   function choices(name, entries) {
     for (const [value, title] of Object.entries(entries)) {
@@ -94,11 +99,12 @@ function createSettings(call) {
   }
 
   function dirty() {
-    return draft && Object.keys(defaults).some(key => saved[key] !== draft[key]);
+    return draft && (personal.dirty() || Object.keys(defaults).some(key => saved[key] !== draft[key]));
   }
 
   function preview() {
     paint(draft);
+    personal.paint();
     saveButton.disabled = !dirty();
     notice();
     for (const canvas of form.querySelectorAll('canvas')) {
@@ -178,6 +184,7 @@ function createSettings(call) {
       if ('cleaner'.includes(query) || query === 'clear data') $('cleaner').open = true;
     }
     $('settings-scroll').scrollTop = 0;
+    personal.reveal(query);
     preview();
   }
   search.oninput = filter;
@@ -195,6 +202,7 @@ function createSettings(call) {
     try {
       if (!await call('manage', true)) throw Error();
       dialog.showModal();
+      personal.begin();
       fill(saved);
       section(name, detail);
     } catch {
@@ -202,6 +210,7 @@ function createSettings(call) {
       tool = undefined;
       dialog.close();
       draft = undefined;
+      personal.end();
       await call('manage', false).catch(() => {});
       button.title = 'Settings unavailable. Try again.';
       button.focus();
@@ -218,7 +227,12 @@ function createSettings(call) {
     let persisted = false;
     try {
       if (commit && dirty()) {
-        if (!await call('setAppearance', draft)) throw Error();
+        if (personal.dirty()) {
+          if (!await personal.save(draft)) {
+            notice('Could not save. Check shortcut names, public URLs and disk space, then retry.');
+            return false;
+          }
+        } else if (!await call('setAppearance', draft)) throw Error();
         saved = { ...draft };
         persisted = true;
       }
@@ -227,6 +241,7 @@ function createSettings(call) {
       tool = undefined;
       dialog.close();
       draft = undefined;
+      personal.end();
       paint(saved);
       (opener?.offsetWidth ? opener : $('settings-btn')).focus();
       return true;
@@ -362,6 +377,7 @@ function createSettings(call) {
     else close();
   };
   $('settings-reset').onclick = () => {
+    personal.reset();
     fill(defaults);
     preview();
   };
@@ -375,8 +391,9 @@ function createSettings(call) {
     }
   });
   for (const canvas of form.querySelectorAll('canvas')) redraw.observe(canvas);
-  return options => {
-    saved = options || defaults;
+  return state => {
+    personal.render(state);
+    saved = state.appearance || defaults;
     if (!draft) paint(saved);
   };
 }

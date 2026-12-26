@@ -9,6 +9,7 @@ const { test } = require('node:test');
 const { canRun, newTab, newWorkspace, snapshot } = require('../src/core.cjs');
 const { createLibrary, librarySchema } = require('../src/library-store.cjs');
 const { normalize, organize } = require('../src/organization.cjs');
+const { defaults, parsePersonalization } = require('../src/personalization.cjs');
 
 const defaultAppearance = {
   theme: 'graphite', accent: 'rose', wallpaper: 'twilight', clock: '24h',
@@ -29,6 +30,154 @@ function freshState() {
 
 const { openStore } = require('../src/storage.cjs');
 const { createIconCache } = require('../src/icon-cache.cjs');
+
+test('personalization is detached, scoped to the exact workspace, and retained until removal', t => {
+  const directory = profile(t);
+  const store = openStore(directory, freshState);
+  const [personal, originalWork] = store.state.workspaces;
+  const work = { ...originalWork, id: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa' };
+  const state = { ...store.state, workspaces: [personal, work] };
+  const initial = {
+    tiles: null, live: false, keys: false, effects: false, muted: false, cursor: 'system',
+    dark: false, shader: 'none', exceptions: [], gaming: false,
+  };
+  const settings = {
+    ...initial, tiles: [{ name: 'Docs', url: 'https://example.test/guide', folder: '' }],
+    exceptions: ['https://example.test'], live: true,
+  };
+  try {
+    store.save(state);
+    assert.deepEqual(store.personalization(work.id), initial);
+    store.savePersonalization(work.id, settings);
+    const returned = store.personalization(work.id);
+    returned.tiles[0].name = 'Changed';
+    returned.exceptions.push('https://other.test');
+    assert.deepEqual(store.personalization(work.id), settings);
+    assert.deepEqual(store.personalization(personal.id), initial);
+    assert.equal(store.personalization(work.id.toUpperCase()), undefined);
+    assert.throws(() => store.savePersonalization(work.id.toUpperCase(), settings), /Invalid workspace/);
+    const updatedPersonal = { ...personal, tabs: [...personal.tabs, newTab()] };
+    store.save({ ...state, workspaces: [updatedPersonal, work] });
+    store.save({ ...state, workspaces: [updatedPersonal, { ...work, archived: true, deleting: true }] });
+    assert.deepEqual(store.personalization(work.id), settings);
+  } finally {
+    store.close(true);
+  }
+
+  const reopened = openStore(directory, assert.fail);
+  try {
+    assert.deepEqual(reopened.personalization(work.id), settings);
+    const removed = { ...reopened.state, workspaces: [reopened.state.workspaces[0]] };
+    const exec = DatabaseSync.prototype.exec;
+    const failCommit = t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+      if (sql === 'COMMIT') throw new Error('Simulated removal commit failure');
+      return exec.call(this, sql);
+    });
+    try {
+      assert.throws(() => reopened.save(removed), /Simulated removal commit failure/);
+    } finally {
+      failCommit.mock.restore();
+    }
+    assert.deepEqual(reopened.personalization(work.id), settings);
+    reopened.save(removed);
+    assert.equal(reopened.personalization(work.id), undefined);
+    reopened.save(state);
+    assert.deepEqual(reopened.personalization(work.id), initial);
+  } finally {
+    reopened.close(true);
+  }
+});
+
+test('personalization validates the complete shape, list limits, and safe URLs', () => {
+  const first = defaults();
+  first.exceptions.push('https://example.test');
+  assert.deepEqual(defaults().exceptions, []);
+  const tile = { name: 'Docs', url: 'HTTPS://Example.test:443/guide', folder: 'Reference' };
+  const input = { ...defaults(), tiles: [tile], exceptions: ['http://example.test:8080'], cursor: 'cross', shader: 'mono' };
+  const parsed = parsePersonalization(input);
+  assert.deepEqual(parsed, { ...input, tiles: [{ ...tile, url: 'https://example.test/guide' }] });
+  assert.notEqual(parsed.tiles[0], tile);
+  assert.deepEqual(parsePersonalization({ ...defaults(), tiles: [] }).tiles, []);
+  assert.equal(parsePersonalization({ ...defaults(), tiles: Array(40).fill(tile) }).tiles.length, 40);
+  assert.equal(parsePersonalization({ ...defaults(), exceptions: Array(64).fill('https://example.test') }).exceptions.length, 64);
+
+  for (const url of ['about:blank', 'file:///tmp/private', 'https://user:pass@example.test/', 'https://@example.test/',
+    'https://example.test/?query=private', 'https://example.test/#private', 'https://example.test/?', 'https://example.test/#',
+    'https://example.test/reset-password', 'https://example.test/%6Fauth/callback', 'https://example.test/%2fprivate']) {
+    assert.equal(parsePersonalization({ ...defaults(), tiles: [{ ...tile, url }] }), null, url);
+  }
+  for (const origin of ['https://example.test/', 'https://example.test/path', 'HTTPS://example.test',
+    'https://example.test:443', 'https://example.test?', 'https://user@example.test', 'file://example.test']) {
+    assert.equal(parsePersonalization({ ...defaults(), exceptions: [origin] }), null, origin);
+  }
+  for (const changes of [{ extra: true }, { muted: 1 }, { live: 'false' }, { keys: null }, { gaming: undefined },
+    { effects: 0 }, { dark: [] }, { cursor: 'crosshair' }, { shader: 'custom' }, { tiles: Array(1) },
+    { tiles: Array(41).fill(tile) }, { exceptions: Array(65).fill('https://example.test') },
+    { tiles: [{ ...tile, name: '' }] }, { tiles: [{ ...tile, name: 'a'.repeat(41) }] },
+    { tiles: [{ ...tile, folder: 'a'.repeat(33) }] }, { tiles: [{ ...tile, extra: false }] }]) {
+    assert.equal(parsePersonalization({ ...defaults(), ...changes }), null);
+  }
+  assert.equal(parsePersonalization({ tiles: null }), null);
+});
+
+test('personalization and appearance commit together and roll back together', t => {
+  const directory = profile(t);
+  const store = openStore(directory, freshState);
+  const id = store.state.active;
+  const settings = { ...defaults(), tiles: [], effects: true };
+  const appearance = { ...defaultAppearance, theme: 'midnight', quickLinks: false };
+  try {
+    assert.throws(() => store.savePersonalization(id, settings, null), /Invalid appearance/);
+    assert.throws(() => store.savePersonalization(id, { ...settings, keys: 1 }, appearance), /Invalid personalization/);
+    const exec = DatabaseSync.prototype.exec;
+    const failCommit = t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+      if (sql === 'COMMIT') throw new Error('Simulated personalization commit failure');
+      return exec.call(this, sql);
+    });
+    try {
+      assert.throws(() => store.savePersonalization(id, settings, appearance), /Simulated personalization commit failure/);
+    } finally {
+      failCommit.mock.restore();
+    }
+    assert.deepEqual(store.personalization(id), defaults());
+    assert.deepEqual(store.appearance, defaultAppearance);
+    inspect(directory, db => assert.equal(db.prepare('SELECT theme FROM themes').get().theme, defaultAppearance.theme));
+    store.savePersonalization(id, settings, appearance);
+    assert.deepEqual(store.personalization(id), settings);
+    assert.deepEqual(store.appearance, appearance);
+  } finally {
+    store.close(true);
+  }
+  const reopened = openStore(directory, assert.fail);
+  try {
+    assert.deepEqual(reopened.personalization(id), settings);
+    assert.deepEqual(reopened.appearance, appearance);
+  } finally {
+    reopened.close(true);
+  }
+});
+
+test('opening a profile rejects invalid persisted settings and case-mismatched owners', t => {
+  const directory = profile(t);
+  const store = openStore(directory, freshState);
+  const work = { ...store.state.workspaces[1], id: 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb' };
+  try {
+    store.save({ ...store.state, workspaces: [store.state.workspaces[0], work] });
+    store.savePersonalization(work.id, defaults());
+  } finally {
+    store.close(true);
+  }
+  const filename = path.join(directory, 'workspaces.sqlite');
+  inspect(directory, db => db.prepare('UPDATE workspace_personalization SET workspace_id = ?').run(work.id.toUpperCase()));
+  let before = fs.readFileSync(filename);
+  assert.throws(() => openStore(directory, assert.fail), /Invalid personalization workspace reference/);
+  assert.deepEqual(fs.readFileSync(filename), before);
+  inspect(directory, db => db.prepare('UPDATE workspace_personalization SET workspace_id = ?, settings = ?')
+    .run(work.id, JSON.stringify({ ...defaults(), tiles: [{ name: 'Private', url: 'https://example.test/?token=1', folder: '' }] })));
+  before = fs.readFileSync(filename);
+  assert.throws(() => openStore(directory, assert.fail), /Invalid personalization settings/);
+  assert.deepEqual(fs.readFileSync(filename), before);
+});
 
 test('lazy site pixels are bound to workspace, tab and origin, without storing a full URL', t => {
   const directory = profile(t);
@@ -699,6 +848,7 @@ test('upgrades installed and staged version one profiles without changing worksp
       try {
         assert.deepEqual(upgraded.state, original);
         assert.deepEqual(upgraded.appearance, defaultAppearance);
+        assert.deepEqual(upgraded.personalization(original.active), defaults());
         assert.deepEqual(upgraded.windowState, { x: -16, y: 32, width: 900, height: 700, maximized: true });
         assert.equal(upgraded.unclean, true);
         assert.deepEqual(upgraded.library.list(original.active, 'history', 0, 10), []);
@@ -708,7 +858,7 @@ test('upgrades installed and staged version one profiles without changing worksp
         upgraded.close(true);
       }
       inspect(directory, db => {
-        assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
+        assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
         assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
       });
       assert.deepEqual(fs.readdirSync(directory).sort(), ['workspaces.json', 'workspaces.sqlite', 'workspaces.sqlite.cutover']);
@@ -761,6 +911,7 @@ test('version two migration preserves populated workspace library and restore da
       const upgraded = openStore(directory, assert.fail);
       try {
         assert.deepEqual(upgraded.appearance, defaultAppearance);
+        assert.deepEqual(upgraded.personalization(owner), defaults());
         assert.deepEqual(upgraded.state, original);
         assert.deepEqual(upgraded.windowState, { x: -16, y: 32, width: 900, height: 700, maximized: true });
         assert.equal(upgraded.unclean, true);
@@ -771,7 +922,7 @@ test('version two migration preserves populated workspace library and restore da
         upgraded.close(true);
       }
       inspect(directory, db => {
-        assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
+        assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
         assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
       });
       assert.deepEqual(fs.readdirSync(directory).sort(), ['workspaces.sqlite', 'workspaces.sqlite.cutover']);
@@ -794,7 +945,8 @@ test('a version three upgrade is atomic and preserves custom appearance and work
   } finally {
     store.close(true);
   }
-  inspect(directory, db => db.exec('BEGIN; DROP TABLE tab_organization; PRAGMA user_version = 3; COMMIT;'));
+  inspect(directory, db => db.exec(`BEGIN; DROP TABLE workspace_personalization; DROP TABLE tab_organization;
+    PRAGMA user_version = 3; COMMIT;`));
 
   const filename = path.join(directory, 'workspaces.sqlite');
   const before = fs.readFileSync(filename);
@@ -814,6 +966,7 @@ test('a version three upgrade is atomic and preserves custom appearance and work
   try {
     assert.deepEqual(upgraded.state, state);
     assert.deepEqual(upgraded.appearance, appearance);
+    assert.deepEqual(upgraded.personalization(state.active), defaults());
     assert.deepEqual(upgraded.windowState, bounds);
     assert.deepEqual(upgraded.library.list(state.active, 'bookmarks', 0, 1), [bookmark]);
     assert.equal(upgraded.unclean, false);
@@ -821,7 +974,31 @@ test('a version three upgrade is atomic and preserves custom appearance and work
     upgraded.close(true);
   }
   inspect(directory, db => {
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  });
+});
+
+test('version four migration preserves workspace organization', t => {
+  const directory = profile(t);
+  const store = openStore(directory, freshState);
+  const [personal, work] = store.state.workspaces;
+  const state = { ...store.state, workspaces: [{ ...personal, vertical: true }, work] };
+  try {
+    store.save(state);
+  } finally {
+    store.close(true);
+  }
+  inspect(directory, db => db.exec('BEGIN; DROP TABLE workspace_personalization; PRAGMA user_version = 4; COMMIT;'));
+  const upgraded = openStore(directory, assert.fail);
+  try {
+    assert.deepEqual(upgraded.state, state);
+    assert.deepEqual(upgraded.personalization(personal.id), defaults());
+  } finally {
+    upgraded.close(true);
+  }
+  inspect(directory, db => {
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   });
 });

@@ -4,6 +4,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { isDeepStrictEqual } = require('node:util');
 const { defaultAppearance, parseAppearance } = require('./appearance.cjs');
 const { pageURL, restore, snapshot } = require('./core.cjs');
+const { defaults, parsePersonalization } = require('./personalization.cjs');
 const { createLibrary, librarySchema, purgeRemovedWorkspaces, validCiphertext, validateLibraryOwners } =
   require('./library-store.cjs');
 
@@ -12,7 +13,7 @@ const markerName = 'workspaces.sqlite.cutover';
 const reservationName = 'workspaces.sqlite.pending';
 const stagePrefix = '.workspaces-sqlite-';
 const applicationID = 0x49425753;
-const schemaVersion = 4;
+const schemaVersion = 5;
 const workspaceSchema = [
   `CREATE TABLE workspaces (
     id TEXT PRIMARY KEY COLLATE NOCASE,
@@ -66,8 +67,15 @@ const organizationSchema = `CREATE TABLE tab_organization (
   workspace_id TEXT PRIMARY KEY COLLATE NOCASE REFERENCES workspaces (id),
   settings TEXT NOT NULL
 ) STRICT`;
-const schema = [...versionThreeSchema, organizationSchema];
-const schemas = new Map([[1, workspaceSchema], [2, versionTwoSchema], [3, versionThreeSchema], [4, schema]]);
+const versionFourSchema = [...versionThreeSchema, organizationSchema];
+const personalizationSchema = `CREATE TABLE workspace_personalization (
+  workspace_id TEXT PRIMARY KEY COLLATE NOCASE REFERENCES workspaces (id) DEFERRABLE INITIALLY DEFERRED,
+  settings TEXT NOT NULL
+) STRICT`;
+const schema = [...versionFourSchema, personalizationSchema];
+const schemas = new Map([
+  [1, workspaceSchema], [2, versionTwoSchema], [3, versionThreeSchema], [4, versionFourSchema], [5, schema],
+]);
 
 function appearanceValues({ theme, accent, wallpaper, clock, quickLinks, reduceMotion, density }) {
   return [theme, accent, wallpaper, clock, Number(quickLinks), Number(reduceMotion), density];
@@ -75,6 +83,12 @@ function appearanceValues({ theme, accent, wallpaper, clock, quickLinks, reduceM
 
 function seedAppearance(db) {
   db.prepare('INSERT INTO themes VALUES (1, ?, ?, ?, ?, ?, ?, ?)').run(...appearanceValues(defaultAppearance));
+}
+
+function writeAppearance(db, appearance) {
+  const { changes } = db.prepare(`UPDATE themes SET theme = ?, accent = ?, wallpaper = ?, clock = ?,
+    quick_links = ?, reduce_motion = ?, density = ? WHERE id = 1`).run(...appearanceValues(appearance));
+  if (changes !== 1) throw new Error('Missing appearance settings');
 }
 
 function readAppearance(db) {
@@ -190,6 +204,9 @@ function writeState(db, state) {
     const { groups, emoji, vertical } = workspace;
     if (groups || emoji || vertical) insertOrganization.run(workspace.id, JSON.stringify({ groups, emoji, vertical }));
   });
+  // The deferred reference retains rows through snapshot replacement for surviving workspace IDs.
+  db.exec(`DELETE FROM workspace_personalization AS entry
+    WHERE NOT EXISTS (SELECT 1 FROM workspaces WHERE id = entry.workspace_id AND id COLLATE BINARY = entry.workspace_id)`);
   db.prepare("UPDATE preferences SET value = ? WHERE key = 'searchEngine'").run(state.searchEngine);
   db.prepare('UPDATE restore_state SET active_workspace_id = ? WHERE id = 1').run(state.active);
 }
@@ -221,6 +238,13 @@ function readOrganization(db, byWorkspace) {
     }
     Object.assign(workspace, metadata);
   }
+}
+
+function readPersonalization(settings) {
+  const value = JSON.parse(settings);
+  const parsed = parsePersonalization(value);
+  if (!parsed || !isDeepStrictEqual(parsed, value)) throw new Error('Invalid personalization settings');
+  return parsed;
 }
 
 function readState(db) {
@@ -273,6 +297,12 @@ function readState(db) {
   }
 
   if (version >= 4) readOrganization(db, byWorkspace);
+  if (version >= 5) {
+    for (const { workspace_id: id, settings } of db.prepare('SELECT * FROM workspace_personalization').iterate()) {
+      if (!byWorkspace.has(id)) throw new Error('Invalid personalization workspace reference');
+      readPersonalization(settings);
+    }
+  }
   if (!isDeepStrictEqual(restore(saved), saved)) throw new Error('Invalid workspace metadata');
   for (const { tabs } of saved.workspaces) {
     for (const tab of tabs) {
@@ -439,25 +469,46 @@ function openStore(profileDirectory, freshState, pathStorage) {
         db.exec(themesSchema);
         seedAppearance(db);
       }
-      if (version < 4) {
-        db.exec(organizationSchema);
+      if (version < 4) db.exec(organizationSchema);
+      if (version < 5) {
+        db.exec(personalizationSchema);
         db.exec(`PRAGMA user_version = ${schemaVersion}`);
       }
       db.exec(`UPDATE downloads SET status = 'interrupted' WHERE status = 'progressing';
         UPDATE restore_state SET clean_exit = 0 WHERE id = 1 AND clean_exit = 1`);
     });
+    const personalizationRow = db.prepare(`SELECT entry.settings FROM workspaces AS owner
+      LEFT JOIN workspace_personalization AS entry ON owner.id COLLATE BINARY = entry.workspace_id
+      WHERE owner.id = ? AND owner.id COLLATE BINARY = ?`);
     return {
       state, windowState, unclean, library: createLibrary(db, pathStorage),
       get appearance() { return { ...currentAppearance }; },
       saveAppearance(value) {
         const next = parseAppearance(value);
         if (!next) throw new Error('Invalid appearance settings');
-        transaction(db, () => {
-          const { changes } = db.prepare(`UPDATE themes SET theme = ?, accent = ?, wallpaper = ?, clock = ?,
-            quick_links = ?, reduce_motion = ?, density = ? WHERE id = 1`).run(...appearanceValues(next));
-          if (changes !== 1) throw new Error('Missing appearance settings');
-        });
+        transaction(db, () => writeAppearance(db, next));
         currentAppearance = next;
+      },
+      personalization(workspaceId) {
+        if (typeof workspaceId !== 'string') return undefined;
+        const row = personalizationRow.get(workspaceId, workspaceId);
+        if (row) return row.settings === null ? defaults() : readPersonalization(row.settings);
+      },
+      savePersonalization(workspaceId, value, appearance) {
+        if (typeof workspaceId !== 'string') throw new Error('Invalid workspace ID');
+        const next = parsePersonalization(value);
+        if (!next) throw new Error('Invalid personalization settings');
+        const nextAppearance = appearance === undefined ? undefined : parseAppearance(appearance);
+        if (nextAppearance === null) throw new Error('Invalid appearance settings');
+        transaction(db, () => {
+          const { changes } = db.prepare(`INSERT INTO workspace_personalization (workspace_id, settings)
+            SELECT id, ? FROM workspaces WHERE id = ? AND id COLLATE BINARY = ?
+            ON CONFLICT(workspace_id) DO UPDATE SET settings = excluded.settings`)
+            .run(JSON.stringify(next), workspaceId, workspaceId);
+          if (changes !== 1) throw new Error('Invalid workspace ID');
+          if (nextAppearance) writeAppearance(db, nextAppearance);
+        });
+        if (nextAppearance) currentAppearance = nextAppearance;
       },
       save(nextState) {
         const next = prepareState(nextState, pathStorage, paths);

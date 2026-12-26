@@ -85,13 +85,13 @@ list.addEventListener('drop', event => {
 });
 list.addEventListener('dragend', () => { clearDrop(); drag = null; });
 function render(state) {
-  renderAppearance(state.appearance);
   const next = state.workspaces.find(w => w.id === state.active);
   const tab = next.tabs.find(t => t.id === next.active);
   const switched = current?.id !== tab.id;
   const switchedWorkspace = workspace?.id !== next.id;
   workspace = next;
   current = tab;
+  renderAppearance(state);
   renderOrganizer(state);
   const spaces = state.workspaces.filter(w => !w.archived && !w.deleting);
   const signature = JSON.stringify(spaces.map(w => [w.id, w.name, w.color]));

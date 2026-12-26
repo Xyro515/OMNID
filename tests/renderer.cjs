@@ -13,6 +13,9 @@ assert.ok(chrome, 'Set CHROME_EXE to an installed Chromium browser to run the re
 
 // This substitutes only the preload contract. Partition checks need the Electron test.
 function fixture(forceReducedMotion) {
+  const rendererErrors = []
+  window.addEventListener('error', event => rendererErrors.push(event.message))
+  window.addEventListener('unhandledrejection', event => rendererErrors.push(String(event.reason)))
   // Start on a minute boundary so the actual renderer timer can be fired deterministically.
   const RealDate = Date
   let now = new RealDate(2026, 0, 1, 13, 8).getTime()
@@ -97,6 +100,14 @@ function fixture(forceReducedMotion) {
         state.workspaces[0].tabs[1].suspended = true
         window.publish(state)
         return true
+      }
+      if (cmd === 'personalize') {
+        if (!canSave || arg.workspaceId !== state.active) return false
+        if (arg.value.tiles?.some(tile => !tile.name.trim())) return false
+        state.appearance = structuredClone(arg.appearance)
+        state.personalization = structuredClone(arg.value)
+        window.publish(state)
+        return state.personalization
       }
       if (cmd === 'setAppearance') {
         if (!canSave) return false
@@ -463,6 +474,96 @@ function fixture(forceReducedMotion) {
       window.publish(state)
       check(!find('#home').hidden && find('#failure').hidden, 'wrong new tab surface')
       check(find('#address').value === '', 'address leaked across tabs')
+      check(find('#gaming-open').hidden, 'gaming must be opt in')
+      await openSettings()
+      click('[data-panel=newtab]')
+      click('#dial-editor summary')
+      click('#add-tile')
+      const fields = document.querySelectorAll('#tile-rows > div:last-child input')
+      const setTileField = (index, value) => {
+        fields[index].value = value
+        fields[index].dispatchEvent(new Event('input'))
+      }
+      check(rendererErrors.length === 0, 'adding an empty tile threw: ' + rendererErrors.join('; '))
+      check(document.activeElement === fields[0] && !find('#settings-save').disabled, 'adding a tile disabled Save or lost focus')
+      setTileField(1, 'https://example.org/')
+      setTileField(0, '<b>Tile</b>')
+      setTileField(0, '')
+      check(rendererErrors.length === 0, 'clearing a tile name threw: ' + rendererErrors.join('; '))
+      click('#settings-save')
+      await managerReady(() => !settings.hasAttribute('aria-busy'))
+      check(settings.open && !find('#settings-save').disabled &&
+        find('#settings-message').textContent.includes('Check shortcut names'), 'invalid tile blocked correcting and retrying Save')
+      setTileField(0, '<b>Tile</b>')
+      setTileField(2, 'Test folder')
+      click('[data-panel=appearance]')
+      click('#sound summary')
+      for (const name of ['keys','effects','muted']) click('[data-option=' + name + ']')
+      check(find('#player').muted, 'music not muted')
+      click('[data-pack=midnight]')
+      check(root.dataset.cursor === 'pointer' && find('[data-option=dark]').checked, 'pack preview')
+      click('[data-pack=reset]')
+      check(root.dataset.cursor === 'system' && !find('[data-option=dark]').checked, 'pack reset')
+      click('[data-panel=newtab]')
+      click('[data-option=live]')
+      click('[data-option=gaming]')
+      const animation = () => getComputedStyle(find('#newtab-preview'),'::after').animationName
+      check(animation() === (forceReducedMotion ? 'none' : 'starlight'), 'motion preference')
+      window.publish({ ...state, onBattery:true })
+      check(animation() === 'none', 'animation on battery')
+      window.publish(state)
+      click('#tile-rows > div:last-child button')
+      check(options.scrollWidth <= options.clientWidth, 'tile editor overflow')
+      click('#settings-save')
+      await closeSettings()
+      check(state.personalization.tiles[4].folder === 'Test folder' && state.personalization.keys &&
+        state.personalization.effects && state.personalization.muted, 'save personalization')
+      click('#links [title="Folder · Test folder"]')
+      check(find('#links').textContent.includes('<b>Tile</b>') && !find('#links b'), 'literal folder item')
+      click('#links button')
+      const random = Math.random
+      Math.random = () => .75
+      click('#gaming-open')
+      const hub = find('#game-hub')
+      const puzzle = () => Array.from(find('#game-board').children, light => light.getAttribute('aria-pressed')).join(',')
+      const freshPuzzle = puzzle()
+      check(hub.open && hub.scrollWidth <= hub.clientWidth && hub.getBoundingClientRect().top >= 46, 'game layout')
+      click('#light-4')
+      const playedPuzzle = puzzle()
+      check(playedPuzzle !== freshPuzzle && find('#game-score').textContent.includes('1 move'), 'offline puzzle')
+      click('#gaming-close')
+      click('#gaming-open')
+      check(hub.open && puzzle() === playedPuzzle && find('#game-score').textContent.includes('1 move'),
+        'reopening the hub in the same workspace reset the puzzle')
+      const savedPersonalization = state.personalization
+      const personalWorkspace = state.workspaces[0]
+      const personalTab = personalWorkspace.active
+      personalWorkspace.tabs.push({ id: 'personal-home', url: 'about:blank' })
+      personalWorkspace.active = 'personal-home'
+      state.active = personalWorkspace.id
+      state.personalization = { ...savedPersonalization, tiles: null }
+      window.publish(state)
+      check(!hub.open && !find('#gaming-open').hidden, 'switching workspaces did not close the opted-in game hub')
+      click('#gaming-open')
+      check(hub.open && puzzle() === freshPuzzle && find('#game-score').textContent === '0 moves',
+        'puzzle board or move count carried across workspaces')
+      click('#gaming-close')
+      Math.random = random
+      personalWorkspace.tabs.pop()
+      personalWorkspace.active = personalTab
+      state.active = active.id
+      state.personalization = savedPersonalization
+      window.publish(state)
+      await openSettings()
+      click('[data-panel=newtab]')
+      click('#tile-rows > div:nth-child(5) button:last-child')
+      check(find('#tile-rows').children.length === 5, 'remove tile')
+      click('#restore-tiles')
+      click('#settings-reset')
+      click('#settings-save')
+      await closeSettings()
+      check(find('#gaming-open').hidden && !find('#player').muted && find('#links').children.length === 5 &&
+        !root.hasAttribute('data-live'), 'workspace reset')
       check(find('#tab-list').scrollWidth > find('#tab-list').clientWidth, 'missing overflow case')
       check(find('#new-tab').getBoundingClientRect().right <= innerWidth - 145, 'new tab hidden by window controls')
       check(find('#tab-extra0').getBoundingClientRect().height >= 32, 'squashed tab')
@@ -703,6 +804,7 @@ function fixture(forceReducedMotion) {
       check(!find('#workspace-details').hidden, 'write failure removed intact workspace')
       check((await remove('pending')).includes('Retry deletion'), 'no pending deletion message')
       check(find('#workspace-details').hidden && find('#archive-workspace').hidden, 'pending deletion was usable')
+      check(rendererErrors.length === 0, 'unexpected renderer errors: ' + rendererErrors.join('; '))
       document.body.dataset.result = 'pass'
     } catch (error) {
       document.body.dataset.result = error.message
@@ -714,7 +816,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-renderer-'))
 try {
   const src = path.join(__dirname, '../src')
   fs.cpSync(path.join(src, 'brand'), path.join(root, 'brand'), { recursive: true })
-  for (const file of ['style.css', 'browser-chrome.js', 'ui.js', 'landscape.js', 'manager.css', 'manager.js', 'library.css', 'library.js',
+  for (const file of ['personalize.css', 'personalize.js', 'arrow.svg', 'style.css', 'browser-chrome.js', 'ui.js', 'landscape.js', 'manager.css', 'manager.js', 'library.css', 'library.js',
     'settings.css', 'settings.js', 'resources.css', 'resources.js', 'organizer.js', 'organizer.css']) {
     fs.copyFileSync(path.join(src, file), path.join(root, file))
   }

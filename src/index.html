@@ -2,8 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="personalize.css">
   <title>OMNID Web Browser</title>
   <link rel="icon" href="brand/omnid-mark.png">
   <link rel="stylesheet" href="manager.css">
@@ -14,6 +15,7 @@
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M2 5h7l3 3h10v12H2Z"/></symbol>
     <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
     <symbol id="moon" viewBox="0 0 24 24"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></symbol>
     <symbol id="gear" viewBox="0 0 24 24"><path d="M10 2h4l.7 2.6 2 .9 2.4-1.2 2.2 3.5-2 1.9.2 2.4 2.3 1.6-1.5 3.8-2.8-.4-1.8 1.5-.2 2.8-4 .5-1-2.6-2.2-.8-2.4 1.4-2.5-3.2 1.7-2.2-.4-2.4-2.5-1.3 1.1-4 2.9.1L8 5.2Z"/><circle cx="12" cy="12" r="3.5"/></symbol>
@@ -140,6 +142,7 @@
         <span id="account-name"></span><svg aria-hidden="true"><use href="#chevron"/></svg>
       </button>
       <button id="customize" title="Customize new tab" aria-label="Customize new tab" aria-haspopup="dialog"><svg><use href="#palette"/></svg>Customize</button>
+      <button id="gaming-open" hidden aria-haspopup="dialog"><svg><use href="#pulse"/></svg>Game hub</button>
       <button id="help" title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><svg><use href="#keyboard"/></svg></button>
     </section>
     <section id="failure" hidden role="alert">
@@ -150,6 +153,21 @@
       <button id="return">Back</button>
     </section>
   </main>
+  <dialog id="game-hub" aria-labelledby="games-title">
+    <button id="gaming-close" aria-label="Close game hub"><svg><use href="#cross"/></svg></button>
+    <h2 id="games-title">Game hub</h2>
+    <p>Open a collection in this workspace.</p>
+    <div id="game-collections">
+      <button data-url="https://store.steampowered.com/specials/">Deals<small>Steam specials ↗</small></button>
+      <button data-url="https://www.releases.com/calendar/games/daily">Release calendar<small>Releases.com ↗</small></button>
+      <button data-url="https://www.youtube.com/channel/UCJx5KP-pCUmL9eZUv-mIcNw">Trailers<small>GameTrailers ↗</small></button>
+      <button data-url="https://itch.io/games/platform-web">Browser games<small>itch.io ↗</small></button>
+    </div>
+    <h3>Offline game · Lights</h3>
+    <p>Turn off every light. Each move flips the selected tile and its neighbors.</p>
+    <div id="game-board"></div>
+    <button id="game-reset">New puzzle</button><span id="game-score" role="status"></span>
+  </dialog>
   <dialog id="shortcuts">
     <h2>Keyboard shortcuts</h2>
     <form method="dialog"><button aria-label="Close"><svg><use href="#cross"/></svg></button></form>
@@ -333,6 +351,28 @@
             <span>Reduce motion<small>Turn off interface animations and transitions.</small></span>
             <input type="checkbox" role="switch" name="reduceMotion">
           </label>
+          <h3 class="owner-note"></h3>
+          <details id="visuals" class="extras">
+            <summary>Page colors &amp; theme packs</summary>
+            <p>Apply a built-in style to regular tabs. Some sites may look different.</p>
+            <div id="packs"><button type="button" data-pack="midnight">Nightfall</button><button type="button" data-pack="plum">Ember</button><button type="button" data-pack="reset">Reset effects</button></div>
+          <label class="settings-row"><span>Force dark pages</span><input type="checkbox" role="switch" data-option="dark"></label>
+            <label class="settings-row">Page shader<select data-option="shader"><option value="none">Original</option><option value="warm">Warm</option><option value="mono">Monochrome</option></select></label>
+            <label class="settings-row"><span>Use original colors here<small id="original-site"></small></span><input id="original-colors" type="checkbox" role="switch"></label>
+            <div id="site-exceptions"></div>
+          </details>
+          <details id="sound" class="extras">
+            <summary>Sounds, music &amp; cursor</summary>
+          <label class="settings-row"><span>Keyboard sounds<small>Browser controls only.</small></span><input type="checkbox" role="switch" data-option="keys"></label>
+          <label class="settings-row"><span>Button sounds</span><input type="checkbox" role="switch" data-option="effects"></label>
+          <label class="settings-row"><span>Mute interface and music</span><input type="checkbox" role="switch" data-option="muted"></label>
+            <label class="settings-row">Browser cursor<select data-option="cursor"><option value="system">Default</option><option value="pointer">Neon arrow</option><option value="cross">Precision</option></select></label>
+            <h4>Background music</h4>
+            <p>Choose local audio up to 25 MB. Playback controls apply immediately and clear on workspace switch.</p>
+            <input type="file" id="music-file" aria-label="Choose background music" accept="audio/mpeg,audio/wav,audio/ogg">
+            <audio id="player" loop controls preload="none"></audio>
+            <button type="button" id="music-clear">Remove track</button>
+          </details>
         </section>
         <section id="panel-newtab" hidden>
           <label class="settings-row">
@@ -361,6 +401,16 @@
             <span>Show quick links<small>Display site shortcuts below the search bar.</small></span>
             <input type="checkbox" role="switch" name="quickLinks">
           </label>
+          <h3 class="owner-note"></h3>
+          <label class="settings-row"><span>Live wallpaper<small>Drifting stars pause on battery power or with reduced motion.</small></span><input type="checkbox" role="switch" data-option="live"></label>
+          <label class="settings-row"><span>Game hub<small>Adds a new-tab shortcut. Online collections load only when opened.</small></span><input type="checkbox" role="switch" data-option="gaming"></label>
+          <details class="extras" id="dial-editor">
+            <summary>Speed Dial · links &amp; folders</summary>
+            <p>Use a shared folder name to group tiles. Save public HTTP or HTTPS links without credentials, queries or fragments.</p>
+            <div id="tile-rows"></div>
+            <button type="button" id="add-tile">Add shortcut</button>
+            <button type="button" id="restore-tiles">Restore original links</button>
+          </details>
         </section>
         <section id="panel-privacy" hidden>
           <p id="privacy-owner" class="settings-note"></p>
@@ -425,6 +475,7 @@
       </div>
     </form>
   </dialog>
+  <script src="personalize.js"></script>
   <script src="settings.js"></script>
   <dialog id="resource-monitor" aria-labelledby="resource-heading">
     <div class="monitor-header">
