@@ -34,7 +34,9 @@ test('shell CSP permits local assets and denies connections, frames and workers'
   for (const rule of ['default-src', 'connect-src', 'frame-src', 'worker-src', 'object-src', 'form-action', 'base-uri']) {
     assert.equal(directives.get(rule), "'none'", rule)
   }
-  for (const rule of ['script-src', 'style-src', 'img-src']) {
+  assert.equal(directives.get('img-src'), "'self' blob:")
+  assert.equal(directives.get('media-src'), 'blob:')
+  for (const rule of ['script-src', 'style-src']) {
     assert.equal(directives.get(rule), "'self'", rule)
   }
   assert.doesNotMatch(policy, /unsafe-|https?:|\*/)

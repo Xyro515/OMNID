@@ -1061,15 +1061,20 @@ function applyAppearance() {
 
 function perform(name, arg) {
   if (name === 'split') return splitCommand(currentWorkspace(), arg);
+  if (name === 'wallpaper') {
+    const owner = currentWorkspace();
+    if (arg !== owner.id || workspaceChanges.has(owner.id)) return false;
+    try { return store.wallpaper(owner.id); } catch { return false; }
+  }
   if (name === 'personalize') {
     const owner = currentWorkspace();
     if (!managing || hidden() || workspaceChanges.has(owner.id) || !arg ||
-        Object.keys(arg).sort().join(',') !== 'appearance,value,workspaceId' ||
+        !['appearance,value,workspaceId', 'appearance,value,wallpaper,workspaceId'].includes(Object.keys(arg).sort().join(',')) ||
         arg.workspaceId !== owner.id || !canRun(state, 'setAppearance', arg.appearance)) return false;
     const value = parsePersonalization(arg.value);
     if (!value) return false;
     try {
-      store.savePersonalization(owner.id, value, arg.appearance);
+      store.savePersonalization(owner.id, value, arg.appearance, arg.wallpaper);
     } catch { return false; }
     workspaceStyles.set(owner, value);
     for (const tab of owner.tabs) {

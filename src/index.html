@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="personalize.css">
   <title>OMNID Web Browser</title>
@@ -402,7 +402,14 @@
             <input type="checkbox" role="switch" name="quickLinks">
           </label>
           <h3 class="owner-note"></h3>
-          <label class="settings-row"><span>Live wallpaper<small>Drifting stars pause on battery power or with reduced motion.</small></span><input type="checkbox" role="switch" data-option="live"></label>
+          <label class="settings-row"><span>Live wallpaper<small>Motion pauses on battery power or with reduced motion.</small></span><input type="checkbox" role="switch" data-option="live"></label>
+          <div class="wallpaper-files extras">
+            <input hidden type="file" id="wallpaper-file" accept=".gif,.webm,.mp4">
+            <button type="button" id="wallpaper-choose">Choose video or GIF</button>
+            <button type="button" id="wallpaper-remove" hidden>Remove</button>
+            <small id="wallpaper-status" role="status"></small>
+            <small>MP4, WebM or GIF · up to 25 MB. Saved locally in this workspace. Videos loop without sound.</small>
+          </div>
           <label class="settings-row"><span>Game hub<small>Adds a new-tab shortcut. Online collections load only when opened.</small></span><input type="checkbox" role="switch" data-option="gaming"></label>
           <details class="extras" id="dial-editor">
             <summary>Speed Dial · links &amp; folders</summary>
@@ -475,6 +482,7 @@
       </div>
     </form>
   </dialog>
+  <script src="wallpaper.js"></script>
   <script src="personalize.js"></script>
   <script src="settings.js"></script>
   <dialog id="resource-monitor" aria-labelledby="resource-heading">

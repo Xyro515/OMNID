@@ -858,7 +858,7 @@ test('upgrades installed and staged version one profiles without changing worksp
         upgraded.close(true);
       }
       inspect(directory, db => {
-        assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
+        assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
         assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
       });
       assert.deepEqual(fs.readdirSync(directory).sort(), ['workspaces.json', 'workspaces.sqlite', 'workspaces.sqlite.cutover']);
@@ -922,7 +922,7 @@ test('version two migration preserves populated workspace library and restore da
         upgraded.close(true);
       }
       inspect(directory, db => {
-        assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
+        assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
         assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
       });
       assert.deepEqual(fs.readdirSync(directory).sort(), ['workspaces.sqlite', 'workspaces.sqlite.cutover']);
@@ -945,7 +945,7 @@ test('a version three upgrade is atomic and preserves custom appearance and work
   } finally {
     store.close(true);
   }
-  inspect(directory, db => db.exec(`BEGIN; DROP TABLE workspace_personalization; DROP TABLE tab_organization;
+  inspect(directory, db => db.exec(`BEGIN; DROP TABLE workspace_wallpapers; DROP TABLE workspace_personalization; DROP TABLE tab_organization;
     PRAGMA user_version = 3; COMMIT;`));
 
   const filename = path.join(directory, 'workspaces.sqlite');
@@ -974,7 +974,7 @@ test('a version three upgrade is atomic and preserves custom appearance and work
     upgraded.close(true);
   }
   inspect(directory, db => {
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   });
 });
@@ -989,7 +989,7 @@ test('version four migration preserves workspace organization', t => {
   } finally {
     store.close(true);
   }
-  inspect(directory, db => db.exec('BEGIN; DROP TABLE workspace_personalization; PRAGMA user_version = 4; COMMIT;'));
+  inspect(directory, db => db.exec('BEGIN; DROP TABLE workspace_wallpapers; DROP TABLE workspace_personalization; PRAGMA user_version = 4; COMMIT;'));
   const upgraded = openStore(directory, assert.fail);
   try {
     assert.deepEqual(upgraded.state, state);
@@ -998,7 +998,7 @@ test('version four migration preserves workspace organization', t => {
     upgraded.close(true);
   }
   inspect(directory, db => {
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   });
 });
@@ -1145,4 +1145,28 @@ test('library persists origins and protected paths, scopes permissions, and inte
   } finally {
     unavailable.close(true);
   }
+});
+
+test('workspace wallpaper upgrades v5, survives saves and restart, and clears independently', t => {
+  const directory = profile(t);
+  let store = openStore(directory, freshState);
+  const [a, b] = store.state.workspaces;
+  const gif = Uint8Array.from(Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64'));
+  store.close();
+  inspect(directory, db => db.exec('DROP TABLE workspace_wallpapers; PRAGMA user_version = 5;'));
+  store = openStore(directory, freshState);
+  try {
+    assert.equal(store.wallpaper(a.id), null);
+    assert.throws(() => store.savePersonalization(a.id, defaults(), undefined, new Uint8Array(99)), /wallpaper/);
+    store.savePersonalization(a.id, { ...defaults(), live: true }, undefined, gif);
+    store.savePersonalization(a.id, defaults());
+    store.save({ ...store.state, active: b.id });
+    store.close();
+    store = openStore(directory, freshState);
+    assert.deepEqual(store.wallpaper(a.id), gif);
+    assert.equal(store.wallpaper(b.id), null);
+    assert.equal(store.wallpaper(a.id.toUpperCase()), null);
+    store.savePersonalization(a.id, defaults(), undefined, null);
+    assert.equal(store.wallpaper(a.id), null);
+  } finally { store.close(); }
 });

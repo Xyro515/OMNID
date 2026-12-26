@@ -101,6 +101,7 @@ function fixture(forceReducedMotion) {
         window.publish(state)
         return true
       }
+      if (cmd === 'wallpaper') return null
       if (cmd === 'personalize') {
         if (!canSave || arg.workspaceId !== state.active) return false
         if (arg.value.tiles?.some(tile => !tile.name.trim())) return false
@@ -816,7 +817,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-renderer-'))
 try {
   const src = path.join(__dirname, '../src')
   fs.cpSync(path.join(src, 'brand'), path.join(root, 'brand'), { recursive: true })
-  for (const file of ['personalize.css', 'personalize.js', 'arrow.svg', 'style.css', 'browser-chrome.js', 'ui.js', 'landscape.js', 'manager.css', 'manager.js', 'library.css', 'library.js',
+  for (const file of ['personalize.css', 'personalize.js', 'wallpaper.js', 'arrow.svg', 'style.css', 'browser-chrome.js', 'ui.js', 'landscape.js', 'manager.css', 'manager.js', 'library.css', 'library.js',
     'settings.css', 'settings.js', 'resources.css', 'resources.js', 'organizer.js', 'organizer.css']) {
     fs.copyFileSync(path.join(src, file), path.join(root, file))
   }

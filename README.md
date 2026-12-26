@@ -10,7 +10,9 @@
 
 [Phase 10](docs/phase-10.md) adds **Ctrl+Shift+A** to find and organize tabs in your workspace. Group tabs, add emoji, switch to a vertical strip or compare two pages side by side. Press **F6** to switch panes. Regular and pinned tabs show the site's favicon when available.
 
-**Profile upgrade** — OMNID 0.1.5 upgrades saved profiles to SQLite schema v5. Older builds cannot read that schema. Keep a closed-profile backup if you plan to downgrade.
+**Custom live wallpaper** — In **Settings → New tab**, click **Choose video or GIF** and select a local MP4, WebM or GIF up to 25 MB. Click **Save changes**. OMNID keeps a copy in the current workspace. The regular wallpaper appears on battery power or with reduced motion enabled.
+
+**Profile upgrade** — OMNID 0.1.6 upgrades saved profiles to SQLite schema v6. Older builds cannot read that schema. Keep a closed-profile backup if you plan to downgrade.
 
 [Phase 09](docs/phase-09.md) adds a per-user Windows x64 MSI and local update checks in **Settings → About**. The current build is unsigned and for testing only. Use `npm.cmd run build:windows` followed by `npm.cmd run test:package` to build and test without installing.
 

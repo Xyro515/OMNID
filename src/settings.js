@@ -21,7 +21,7 @@ function createSettings(call) {
   for (const tool of Object.values(tools)) dialog.append(tool.dialog);
   const terms = {
     appearance: 'shader dark colors mods packs exceptions music sounds keyboard mute cursor theme accent color density motion',
-    newtab: 'speed dial links folder tiles shortcuts live gaming game hub search engine google duckduckgo bing wallpaper background clock links new tab',
+    newtab: 'speed dial links folder tiles shortcuts live gaming game hub search engine google duckduckgo bing video gif wallpaper background clock links new tab',
     workspaces: 'account setup label archive restore delete',
     library: 'history bookmarks downloads permissions camera microphone notifications location',
     privacy: 'private window blocker ads trackers panic profiles cleaner clear data',
@@ -221,6 +221,10 @@ function createSettings(call) {
 
   async function close(commit = false) {
     if (busy || !dialog.open) return false;
+    if (commit && personal.checking()) {
+      notice('Wait for the wallpaper preview before saving.');
+      return false;
+    }
     busy = true;
     dialog.setAttribute('aria-busy', 'true');
     form.inert = true;

@@ -10,6 +10,13 @@ function createPersonalization(call, changed, notice) {
   const player = $('player');
   let saved = defaults, draft, owner, site, sound, displayed, selectedTab, track;
   const active = () => draft || saved;
+  const wallpaper = setupWallpaper(call, () => active().live, (enable = true) => {
+    if (enable) {
+      draft.live = true;
+      document.querySelector('[data-option=live]').checked = true;
+    }
+    changed();
+  });
 
   function action(label, text, fn) {
     const el = document.createElement('button');
@@ -58,6 +65,7 @@ function createPersonalization(call, changed, notice) {
     const value = active();
     root.dataset.cursor = value.cursor;
     root.toggleAttribute('data-live', value.live);
+    wallpaper.refresh();
     player.muted = value.muted;
     $('gaming-open').hidden = !value.gaming;
     const signature = JSON.stringify(value.tiles);
@@ -212,6 +220,7 @@ function createPersonalization(call, changed, notice) {
       if (changedOwner) {
         if (track) clearTrack();
         owner = state.active;
+        wallpaper.load(owner);
         displayed = undefined;
         $('game-hub').dispatchEvent(new Event('workspacechange'));
       }
@@ -242,19 +251,23 @@ function createPersonalization(call, changed, notice) {
         if (el.open && el.offsetWidth) el.scrollIntoView({block:'nearest'});
       }
     },
-    dirty: () => !!draft && JSON.stringify(saved) !== JSON.stringify(draft),
+    checking: wallpaper.checking,
+    dirty: () => !!draft && (wallpaper.dirty() || JSON.stringify(saved) !== JSON.stringify(draft)),
     reset() {
+      wallpaper.reset();
       fill({ ...defaults, tiles: draft.tiles });
       clearTrack();
     },
     async save(appearance) {
-      const result = await call('personalize', { workspaceId: owner, value: draft, appearance });
-      if (!result) return false;
+      const workspaceId = owner;
+      const result = await call('personalize', { workspaceId, value: draft, appearance, ...wallpaper.change() });
+      if (!result || owner !== workspaceId) return false;
+      wallpaper.commit();
       saved = result;
       draft = structuredClone(saved);
       return true;
     },
-    end() { draft = undefined; paint(); },
+    end() { draft = undefined; wallpaper.cancel(); paint(); },
   };
 }
 

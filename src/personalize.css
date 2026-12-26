@@ -10,8 +10,8 @@
 #home > :not(canvas) { z-index: 2; }
 #newtab-preview::after { z-index: -1; }
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-live]:not([data-reduce-motion],[data-battery],[data-inactive]) #home::before,
-  :root[data-live]:not([data-reduce-motion],[data-battery],[data-inactive]) #newtab-preview::after {
+  :root[data-live]:not([data-custom-wallpaper],[data-reduce-motion],[data-battery],[data-inactive]) #home::before,
+  :root[data-live]:not([data-custom-wallpaper],[data-reduce-motion],[data-battery],[data-inactive]) #newtab-preview::after {
     display: block; animation: starlight 12s ease-in-out infinite alternate;
   }
   :root[data-paused] #home::before, body:has(dialog[open]) #home::before { display:none !important; }
@@ -57,3 +57,11 @@
   #gaming-open { top:7px; right:8px; }
   #links button { height:74px; }
 }
+
+.wallpaper-files { display:flex; gap:8px; flex-wrap:wrap; align-items:center; padding:8px 0 14px; }
+.wallpaper-files small { color:var(--muted); width:100%; line-height:1.45; }
+#home > .custom-wallpaper, #newtab-preview > .custom-wallpaper {
+  position:absolute; inset:0; width:100%; height:100%; object-fit:cover; pointer-events:none;
+  filter:brightness(.58); z-index:1;
+}
+#newtab-preview > .custom-wallpaper { z-index:-1; }

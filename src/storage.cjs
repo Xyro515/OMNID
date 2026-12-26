@@ -13,7 +13,8 @@ const markerName = 'workspaces.sqlite.cutover';
 const reservationName = 'workspaces.sqlite.pending';
 const stagePrefix = '.workspaces-sqlite-';
 const applicationID = 0x49425753;
-const schemaVersion = 5;
+const { wallpaperType } = require('./wallpaper.js');
+const schemaVersion = 6;
 const workspaceSchema = [
   `CREATE TABLE workspaces (
     id TEXT PRIMARY KEY COLLATE NOCASE,
@@ -72,9 +73,14 @@ const personalizationSchema = `CREATE TABLE workspace_personalization (
   workspace_id TEXT PRIMARY KEY COLLATE NOCASE REFERENCES workspaces (id) DEFERRABLE INITIALLY DEFERRED,
   settings TEXT NOT NULL
 ) STRICT`;
-const schema = [...versionFourSchema, personalizationSchema];
+const versionFiveSchema = [...versionFourSchema, personalizationSchema];
+const wallpaperSchema = `CREATE TABLE workspace_wallpapers (
+  workspace_id TEXT PRIMARY KEY REFERENCES workspaces (id) DEFERRABLE INITIALLY DEFERRED,
+  media BLOB NOT NULL CHECK(length(media) BETWEEN 12 AND 26214400)
+) STRICT`;
+const schema = [...versionFiveSchema, wallpaperSchema];
 const schemas = new Map([
-  [1, workspaceSchema], [2, versionTwoSchema], [3, versionThreeSchema], [4, versionFourSchema], [5, schema],
+  [1, workspaceSchema], [2, versionTwoSchema], [3, versionThreeSchema], [4, versionFourSchema], [5, versionFiveSchema], [6, schema],
 ]);
 
 function appearanceValues({ theme, accent, wallpaper, clock, quickLinks, reduceMotion, density }) {
@@ -205,6 +211,8 @@ function writeState(db, state) {
     if (groups || emoji || vertical) insertOrganization.run(workspace.id, JSON.stringify({ groups, emoji, vertical }));
   });
   // The deferred reference retains rows through snapshot replacement for surviving workspace IDs.
+  db.exec(`DELETE FROM workspace_wallpapers AS entry
+    WHERE NOT EXISTS (SELECT 1 FROM workspaces WHERE id = entry.workspace_id AND id COLLATE BINARY = entry.workspace_id)`);
   db.exec(`DELETE FROM workspace_personalization AS entry
     WHERE NOT EXISTS (SELECT 1 FROM workspaces WHERE id = entry.workspace_id AND id COLLATE BINARY = entry.workspace_id)`);
   db.prepare("UPDATE preferences SET value = ? WHERE key = 'searchEngine'").run(state.searchEngine);
@@ -470,8 +478,9 @@ function openStore(profileDirectory, freshState, pathStorage) {
         seedAppearance(db);
       }
       if (version < 4) db.exec(organizationSchema);
-      if (version < 5) {
-        db.exec(personalizationSchema);
+      if (version < 5) db.exec(personalizationSchema);
+      if (version < 6) {
+        db.exec(wallpaperSchema);
         db.exec(`PRAGMA user_version = ${schemaVersion}`);
       }
       db.exec(`UPDATE downloads SET status = 'interrupted' WHERE status = 'progressing';
@@ -494,7 +503,12 @@ function openStore(profileDirectory, freshState, pathStorage) {
         const row = personalizationRow.get(workspaceId, workspaceId);
         if (row) return row.settings === null ? defaults() : readPersonalization(row.settings);
       },
-      savePersonalization(workspaceId, value, appearance) {
+      wallpaper(workspaceId) {
+        const data = db.prepare('SELECT media FROM workspace_wallpapers WHERE workspace_id = ?').get(workspaceId)?.media;
+        return wallpaperType(data) ? data : null;
+      },
+      savePersonalization(workspaceId, value, appearance, wallpaper) {
+        if (wallpaper != null && !wallpaperType(wallpaper)) throw new Error('Invalid wallpaper');
         if (typeof workspaceId !== 'string') throw new Error('Invalid workspace ID');
         const next = parsePersonalization(value);
         if (!next) throw new Error('Invalid personalization settings');
@@ -506,6 +520,12 @@ function openStore(profileDirectory, freshState, pathStorage) {
             ON CONFLICT(workspace_id) DO UPDATE SET settings = excluded.settings`)
             .run(JSON.stringify(next), workspaceId, workspaceId);
           if (changes !== 1) throw new Error('Invalid workspace ID');
+          if (wallpaper === null) {
+            db.prepare('DELETE FROM workspace_wallpapers WHERE workspace_id = ?').run(workspaceId);
+          } else if (wallpaper !== undefined) {
+            db.prepare(`INSERT INTO workspace_wallpapers VALUES (?, ?)
+              ON CONFLICT(workspace_id) DO UPDATE SET media = excluded.media`).run(workspaceId, wallpaper);
+          }
           if (nextAppearance) writeAppearance(db, nextAppearance);
         });
         if (nextAppearance) currentAppearance = nextAppearance;

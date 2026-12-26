@@ -2,7 +2,7 @@
 
 > Original desktop browser with traditional Chrome-style browsing, Opera GX-inspired visuals and independent Google account workspaces.
 
-**Windows 11 roadmap · December 2026.** Phases 00–07 are complete. [Phase 08](phase-08.md) passed offline regression testing with static analysis outstanding. [Phase 09](phase-09.md) has a tested unsigned x64 package and local update flow. Production signing and installed upgrade testing remain open. [Phase 12](phase-12.md) is included in the 0.1.5 test build.
+**Windows 11 roadmap · December 2026.** Phases 00–07 are complete. [Phase 08](phase-08.md) passed offline regression testing with static analysis outstanding. [Phase 09](phase-09.md) has a tested unsigned x64 package and local update flow. Production signing and installed upgrade testing remain open. [Phase 12](phase-12.md) is included in the 0.1.6 test build.
 
 **Opera GX feature roadmap** — [Follow-up phases](#follow-up-phases) · [8 priority features](#priority-features) · [Additional features](#additional-features) · [Release checks](#release-checks)
 
@@ -158,6 +158,7 @@ This table describes the original data model. The current implementation stores 
 | permissions | Workspace ID, origin, permission, decision |
 | preferences | Browser settings |
 | themes | Appearance settings |
+| workspace_wallpapers | Local video or GIF bytes for each workspace |
 | workspace_personalization | Workspace-owned shortcuts, site exceptions and customization preferences |
 | restore_state | Window and tab state |
 
@@ -198,7 +199,7 @@ The original estimate of 37–71 development days assumes one AI-assisted develo
 
 ### Follow-up phases
 
-[Phase 10](phase-10.md), [Phase 11](phase-11.md) and [Phase 12](phase-12.md) are implemented in the 0.1.5 test build. Phases 13 and 14 remain proposed and are arranged by priority. The [priority features](#priority-features) and [additional features](#additional-features) below share these phase numbers.
+[Phase 10](phase-10.md), [Phase 11](phase-11.md) and [Phase 12](phase-12.md) are implemented in the 0.1.6 test build. Phases 13 and 14 remain proposed and are arranged by priority. The [priority features](#priority-features) and [additional features](#additional-features) below share these phase numbers.
 
 | Phase | Deliverable | Priority | Starting point |
 |---|---|---|---|
@@ -303,7 +304,7 @@ The six Phase 10–12 priority items are implemented in the test build. Two rema
 
 | Phase | Feature | Acceptance check |
 |---|---|---|
-| 12 | Live wallpapers | Preview, apply and remove an animated new-tab background. Pause it when hidden and use a static fallback for reduced motion or battery saver. |
+| 12 | Live wallpapers | Preview, apply and remove a workspace video (MP4 or WebM), animated GIF or built-in drifting stars. Pause it when hidden and use a static fallback for reduced motion or battery saver. |
 
 #### Advanced research
 

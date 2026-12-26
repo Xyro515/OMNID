@@ -9,7 +9,7 @@ const { environment, powershell, thumbprint, trust, upgradeCode, versionNumber }
 const root = path.resolve(__dirname, '../..');
 const runtime = path.join(root, 'node_modules/electron/dist');
 const sources = [
-  'personalization.cjs', 'personalize.js', 'personalize.css', 'arrow.svg',
+  'personalization.cjs', 'personalize.js', 'wallpaper.js', 'personalize.css', 'arrow.svg',
   'privacy.cjs', 'panic.cjs', 'paused.html', 'paused.css',
   'private.cjs', 'private-preload.cjs', 'private.html', 'private.css', 'private.js',
   'favicon.cjs', 'icon-cache.cjs', 'organization.cjs', 'organizer.css', 'organizer.js', 'appearance.cjs', 'brand/omnid-mark.png', 'brand/omnid-primary.png', 'core.cjs', 'index.html',
