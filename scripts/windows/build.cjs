@@ -14,7 +14,7 @@ const sources = [
   'favicon.cjs', 'icon-cache.cjs', 'organization.cjs', 'organizer.css', 'organizer.js', 'appearance.cjs', 'brand/omnid-mark.png', 'brand/omnid-primary.png', 'core.cjs', 'index.html',
   'landscape.js', 'library-store.cjs', 'library.css', 'library.js', 'main.cjs', 'manager.css',
   'manager.js', 'preload.cjs', 'resources.cjs', 'resources.css', 'resources.js', 'services.cjs',
-  'settings.css', 'settings.js', 'storage.cjs', 'style.css', 'ui.js', 'windows-update.cjs',
+  'settings.css', 'settings.js', 'storage.cjs', 'style.css', 'browser-chrome.js', 'ui.js', 'windows-update.cjs',
 ];
 const binaries = [
   'chrome_100_percent.pak', 'chrome_200_percent.pak', 'd3dcompiler_47.dll', 'dxcompiler.dll',

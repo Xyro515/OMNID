@@ -147,6 +147,13 @@ async function check() {
   const [,privateWin] = await createdPrivate
   const privateShell = privateWin.webContents
   await until('private toolbar', () => privateShell.getURL().includes('private.html') && !privateShell.isLoading())
+  const inspectPrivate = script => privateShell.executeJavaScript(script)
+  assert.ok(await inspectPrivate("!window.browser && !!document.querySelector('#tab-list') && !!document.querySelector('#landscape')"))
+  privateWin.setContentSize(640, 420)
+  await until('compact private layout', () => inspectPrivate(`innerWidth <= 660 &&
+    document.querySelector('.private-mode').getBoundingClientRect().right < innerWidth &&
+    document.querySelector('#links').getBoundingClientRect().bottom <= document.querySelector('#home footer').getBoundingClientRect().top &&
+    document.querySelector('#address').clientWidth >= 120`))
   const isolated = privateWin.contentView.children.find(v => v.webContents).webContents
   const partition = isolated.session
   assert.equal(partition.isPersistent(), false)
@@ -157,6 +164,25 @@ async function check() {
   assert.equal(await isolated.executeJavaScript('localStorage.owner'), undefined)
   await isolated.executeJavaScript("document.cookie='privateOnly=1';localStorage.owner='private'")
   const child = once(isolated,'did-create-window')
+  isolated.focus()
+  for (const type of ['keyDown', 'keyUp']) isolated.sendInputEvent({ type, keyCode: 'T', modifiers: ['control'] })
+  await until('second private tab', () => inspectPrivate("document.querySelectorAll('.tab').length === 2 && !document.querySelector('#home').hidden"))
+  assert.ok(await inspectPrivate("privateBrowsing.command('navigate', " + JSON.stringify(origin + '/second-private') + ")"))
+  await inspectPrivate("document.querySelector('#pin-tab').click()")
+  await until('private pin', () => inspectPrivate("!!document.querySelector('.tab.pinned.active')"))
+  await inspectPrivate("document.querySelector('#pin-tab').click()")
+  await until('private unpin', () => inspectPrivate("!document.querySelector('.tab.pinned')"))
+  const second = privateWin.contentView.children.find(v => v.webContents && v.webContents !== isolated)
+  await until('private tab shared session', () => second.webContents.getURL() === origin + '/second-private' && !second.webContents.isLoading())
+  const secondPage = second.webContents
+  assert.equal(secondPage.session, partition)
+  assert.equal(await second.webContents.executeJavaScript('localStorage.owner'), 'private')
+  assert.equal(second.getBounds().x, 68)
+  assert.equal(second.getBounds().y, 98)
+  await inspectPrivate("document.querySelector('.tab:not(.active) .choose').click()")
+  await until('first private address', () => inspectPrivate("document.getElementById('address').value.endsWith('/private-only')"))
+  await inspectPrivate("document.querySelector('.tab:not(.active) .close').click()")
+  await until('private tab disposed', () => secondPage.isDestroyed())
   await isolated.executeJavaScript("void window.open('/private-child')")
   const [privatePopup] = await child
   assert.equal(privatePopup.webContents.session, partition)

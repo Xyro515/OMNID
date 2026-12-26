@@ -935,7 +935,8 @@ function launchPrivate() {
   if (hidden() || win.isDestroyed()) return false;
   openPrivate({
     BrowserWindow, WebContentsView, session, dialog, securePreferences, hidden,
-    searchEngine: state.searchEngine,
+    searchEngine: state.searchEngine, appearance: state.appearance,
+    overlay: process.platform === 'win32' ? titleBarOverlay(state.appearance.theme) : undefined,
     installFilter: partition => createFilter().install(partition),
     onDownloadActivity(window, active) {
       if (active) privateTransfers.add(window);

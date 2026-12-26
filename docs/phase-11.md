@@ -5,7 +5,7 @@ Open **Settings → Privacy** with **Ctrl+,** and choose Privacy. The heading sh
 | Tool | How it works |
 | --- | --- |
 | Ad and tracker blocking | A local list of common ad and tracking hosts and paths filters HTTP(S) subrequests. The count is per top-level origin in the current workspace session. Allow the current site or turn off filtering for the workspace, then reload. Exceptions and counters reset at restart. |
-| Private browsing | Press **Ctrl+Shift+N**. Each new window has a separate memory session shared with its own popups. Closing the window ends that session and cancels unfinished downloads. Saved files remain on disk. |
+| Private browsing | Press **Ctrl+Shift+N**. Each new window has a separate memory session shared by its tabs and popups. Ctrl+T opens another private tab, Ctrl+Tab switches tabs and Ctrl+W closes one. The pin button keeps a tab at the front until you unpin it or end the session. A private search engine change lasts only for this window. Closing the window ends that session and cancels unfinished downloads. Saved files remain on disk. |
 | Browser profiles | Under **Browser profiles**, enter a unique name, create the profile and select **Switch profile**. Save work first. After confirmation, OMNID closes the windows and restarts in the selected profile. Switch back the same way. |
 | Clear browsing data | Choose the last hour, last 24 hours or all time. Preview visit and finished download record counts before confirming. Site permissions are available only for all time. Escape cancels the preview. |
 | Panic button | With OMNID focused, press **F12** to hide browser windows and mute pages. Press F12 again or close the cover window to restore the layout and previous mute states. Recording can continue. |

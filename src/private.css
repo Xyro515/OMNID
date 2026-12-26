@@ -1,92 +1,20 @@
-:root {
-  color-scheme: dark;
-  font: 14px system-ui, sans-serif;
-  color: #f4edf8;
-  background: #171120;
+.private-badge, .private-mode {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  background: #372a57; color: #eadfff; border-radius: 12px;
 }
-
-* {
-  box-sizing: border-box;
+.private-mode { font-size: 13px; font-weight: 600; padding: 7px 12px; }
+.private-mode svg { width: 16px; height: 16px; }
+.private-badge { width: 40px; height: 40px; margin: 12px auto 6px; }
+#private-add { margin: 0 auto; }
+#pin-tab[aria-pressed=true] { color: var(--accent-text); background: var(--accent-soft); }
+#site-icon { margin: 0 8px 0 12px; }
+#home footer {
+  position: absolute; bottom: 24px; color: #f4f4fa; font-size: 13px; text-align: center;
+  background: #12131de6; padding: 10px 18px; border-radius: 14px; line-height: 1.5;
 }
-
-body {
-  margin: 0;
-}
-
-.chrome {
-  height: 112px;
-  padding: 10px 12px;
-  border-bottom: 1px solid #493654;
-  background: #211829;
-}
-
-#navigation {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.mode {
-  padding: 0 8px;
-  color: #ead5ff;
-  font-weight: 700;
-}
-
-button,
-input {
-  height: 34px;
-  border: 1px solid #5d4869;
-  border-radius: 6px;
-  color: inherit;
-  background: #171120;
-  font: inherit;
-}
-
-button {
-  width: 34px;
-  padding: 0;
-  font-size: 18px;
-}
-
-button:enabled:hover {
-  background: #3a2946;
-}
-
-button:disabled {
-  opacity: .45;
-}
-
-input {
-  flex: 1;
-  min-width: 0;
-  padding: 0 10px;
-}
-
-button:focus-visible,
-input:focus-visible {
-  outline: 2px solid #cba6fa;
-  outline-offset: 1px;
-}
-
-.disclosure,
-#status {
-  margin: 4px 8px 0;
-  line-height: 17px;
-}
-
-.disclosure,
-main {
-  color: #d8cbe0;
-}
-
-#status {
-  color: #ffcbca;
-}
-
-main {
-  display: grid;
-  min-height: calc(100dvh - 112px);
-  place-items: center;
-  padding: 16px;
-  text-align: center;
+@media (max-height: 550px) {
+  #home footer { bottom: 6px; font-size: 12px; padding: 4px 12px; }
+  #start { transform: translateY(-24px); }
+  #clock { font-size: 40px; }
+  #search-form, #links { margin-top: 12px; }
 }

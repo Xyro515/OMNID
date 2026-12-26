@@ -248,7 +248,37 @@ function fixture(forceReducedMotion) {
       const options = find('#settings-scroll')
       await openSettings()
       check(document.activeElement.dataset.panel === 'appearance', 'settings opening focus')
+      const searchSettings = find('#settings-search')
+      check(searchSettings, 'missing settings search')
+      check(find('#settings-nav').scrollWidth <= find('#settings-nav').clientWidth, 'settings navigation clipped')
+      searchSettings.value = 'downloads'
+      searchSettings.dispatchEvent(new Event('input'))
+      searchSettings.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await managerReady(() => find('#library-dialog').open && !find('#library-dialog').hasAttribute('aria-busy'))
+      check(settings.matches(':modal') && settings.contains(find('#library-dialog')) &&
+        find('#library-heading').textContent.includes('Downloads'), 'downloads outside settings')
+      click('[data-panel=workspaces]')
+      await managerReady(() => find('#workspace-manager').open)
+      check(settings.contains(find('#workspace-manager')) && !find('#library-dialog').open, 'workspace panel')
+      click('#manage-b')
+      const workspaceName = find('#edit-name')
+      workspaceName.value = 'Work draft'
+      workspaceName.dispatchEvent(new Event('input', { bubbles: true }))
+      click('[data-panel=workspaces]')
+      await Promise.resolve()
+      check(workspaceName.value === 'Work draft' && find('#manage-b').getAttribute('aria-pressed') === 'true',
+        'reselecting Workspaces lost the draft')
+      click('[data-panel=resources]')
+      check(find('#workspace-manager').open && !find('#resource-monitor').open &&
+        workspaceName.value === 'Work draft' && find('#manager-message').textContent.includes('Save or undo'),
+        'workspace draft did not block Settings navigation with an inline message')
+      workspaceName.value = state.workspaces[1].name
+      workspaceName.dispatchEvent(new Event('input', { bubbles: true }))
+      click('[data-panel=resources]')
+      await managerReady(() => find('#resource-monitor').open)
+      check(settings.contains(find('#resource-monitor')) && !find('#workspace-manager').open, 'resources panel')
       click('[data-panel=about]')
+      check(!find('#resource-monitor').open, 'monitor stayed open')
       const update = find('#update-install')
       check(find('#about-version').textContent.includes('1.2.3') && update, 'missing version or update action')
       check(update.disabled === forceReducedMotion, 'update availability mismatch')
@@ -308,6 +338,13 @@ function fixture(forceReducedMotion) {
         }
         check(options.scrollWidth <= options.clientWidth, 'horizontal overflow in ' + panel)
       }
+      const defaultEngine = find('#settings-engine')
+      check(defaultEngine.value === find('#engine').value, 'search engine preference mismatch')
+      canSave = false
+      defaultEngine.value = 'bing'
+      await defaultEngine.onchange()
+      check(defaultEngine.value === find('#engine').value && find('#settings-message').textContent, 'engine failure recovery')
+      canSave = true
       const previewTime = find('#preview-time')
       const clock = find('#clock')
       check(previewTime.textContent === '13:08', 'initial 24-hour preview')
@@ -464,6 +501,7 @@ function fixture(forceReducedMotion) {
       check(find('#tab-extra0 img')?.getAttribute('src') === 'brand/omnid-mark.png', 'missing new tab logo')
       const library = find('#library-dialog')
       const ready = async () => {
+        await Promise.resolve() // Settings acquires the native overlay before entering Library.
         for (let i = 0; i < 20 && library.hasAttribute('aria-busy'); i++) await Promise.resolve()
         check(!library.hasAttribute('aria-busy'), 'library did not settle')
       }
@@ -676,13 +714,13 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'identity-renderer-'))
 try {
   const src = path.join(__dirname, '../src')
   fs.cpSync(path.join(src, 'brand'), path.join(root, 'brand'), { recursive: true })
-  for (const file of ['style.css', 'ui.js', 'landscape.js', 'manager.css', 'manager.js', 'library.css', 'library.js',
+  for (const file of ['style.css', 'browser-chrome.js', 'ui.js', 'landscape.js', 'manager.css', 'manager.js', 'library.css', 'library.js',
     'settings.css', 'settings.js', 'resources.css', 'resources.js', 'organizer.js', 'organizer.css']) {
     fs.copyFileSync(path.join(src, file), path.join(root, file))
   }
   const html = fs.readFileSync(path.join(src, 'index.html'), 'utf8')
   const index = path.join(root, 'index.html')
-  fs.writeFileSync(index, html.replace('<script src="ui.js">', '<script src="fixture.js"></script><script src="ui.js">'))
+  fs.writeFileSync(index, html.replace('<script src="browser-chrome.js">', '<script src="fixture.js"></script><script src="browser-chrome.js">'))
   for (const [width, height, reducedMotion = false] of [[1280, 820, true], [640, 420], [640, 820], [1280, 820]]) {
     fs.writeFileSync(path.join(root, 'fixture.js'), '(' + fixture.toString() + ')(' + reducedMotion + ')')
     const scenario = width + 'x' + height + (reducedMotion ? ' with OS reduced motion' : '')

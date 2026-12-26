@@ -1,5 +1,9 @@
 # OMNID Web Browser
 
+**Settings** (Ctrl+,) brings Appearance, New tab, Workspaces, Library, Privacy, Resources and About into one searchable panel. Type **downloads** or **permissions** and press Enter to jump to that section. Search engine changes apply immediately. Save or cancel appearance previews before opening a tool.
+
+**Private windows** (Ctrl+Shift+N) use the regular tab strip, address bar, theme and new-tab page. The Private badge stays visible while you browse. Tabs and popups share one temporary session per private window. Closing the last tab ends that session. Files you save remain on disk.
+
 [Phase 11](docs/phase-11.md) adds workspace ad and tracker blocking, a data cleaner and local browser profiles in **Settings → Privacy**. Press **Ctrl+Shift+N** for a private window or **F12** to hide and mute OMNID. Press F12 again to return. Recording can continue while hidden.
 
 [Phase 10](docs/phase-10.md) adds **Ctrl+Shift+A** to find and organize tabs in your workspace. Group tabs, add emoji, switch to a vertical strip or compare two pages side by side. Press **F6** to switch panes. Regular and pinned tabs show the site's favicon when available.

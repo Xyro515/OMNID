@@ -1,60 +1,45 @@
+// This shell only has a bridge to its own temporary window.
 const api = window.privateBrowsing;
-const address = document.getElementById('address');
-const status = document.getElementById('status');
-const back = document.getElementById('back');
-const forward = document.getElementById('forward');
-const reload = document.getElementById('reload');
-let snapshot;
-let editing = false;
-
-function update(state) {
-  if (!state) return;
-  snapshot = state;
-  if (!editing) address.value = state.url;
-  back.disabled = !state.back;
-  forward.disabled = !state.forward;
-  reload.disabled = !state.url;
-  status.textContent = state.failed ? 'This page could not load. Choose Reload to try again.' : '';
-}
+const call = (name, value) => api.command(name, value);
+const openMenu = id => call('pin', id);
 
 function focusAddress() {
   address.focus();
   address.select();
 }
 
-async function command(name, value) {
-  try {
-    return await api.command(name, value);
-  } catch {
-    status.textContent = 'Private browsing is unavailable.';
+function render(state) {
+  if (!state) return;
+  const tab = state.tabs.find(item => item.id === state.active);
+  const switched = tab.id !== current?.id;
+  workspace = state;
+  current = tab;
+  if (switched) $('query').value = '';
+  const options = state.appearance;
+  if (options && !document.documentElement.dataset.theme) {
+    const root = document.documentElement;
+    root.dataset.theme = options.theme;
+    root.dataset.accent = options.accent;
+    root.dataset.density = options.density;
+    root.dataset.clock = options.clock;
+    root.toggleAttribute('data-reduce-motion', options.reduceMotion);
+    $('links').hidden = !options.quickLinks;
+    $('date').hidden = $('clock').hidden = options.clock === 'hidden';
+    $('landscape').dataset.scene = options.wallpaper;
+    refreshLandscape();
+    updateTime();
   }
+  const pin = $('pin-tab');
+  pin.title = tab.pinned ? 'Unpin tab' : 'Pin tab';
+  pin.setAttribute('aria-label', pin.title);
+  pin.setAttribute('aria-pressed', String(tab.pinned));
+  renderNavigation({ ...tab, canGoBack: state.back, canGoForward: state.forward }, switched, state);
 }
 
-document.getElementById('navigation').addEventListener('submit', async event => {
-  event.preventDefault();
-  editing = false;
-  const accepted = await command('navigate', address.value);
-  if (accepted === false) {
-    editing = true;
-    status.textContent = 'Enter a search or an HTTP or HTTPS address.';
-  }
-});
-address.addEventListener('input', () => { editing = true; });
-address.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || !editing) return;
-  event.preventDefault();
-  editing = false;
-  update(snapshot);
-  address.select();
-});
-for (const button of [back, forward, reload]) {
-  button.addEventListener('click', () => {
-    editing = false;
-    update(snapshot);
-    void command(button.id);
-  });
-}
-api.onState(update);
+bindNavigation();
+$('pin-tab').onclick = () => openMenu(current.id);
+$('private-add').onclick = $('new-tab').onclick;
+api.onState(render);
 api.onFocusAddress(focusAddress);
-command('get').then(update);
+call('get').then(render);
 focusAddress();

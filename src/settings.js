@@ -1,5 +1,5 @@
 // Preview only in the trusted shell. The main process owns the saved settings.
-function createSettings(call, openLibrary) {
+function createSettings(call) {
   const dialog = $('settings-dialog');
   const form = $('appearance-form');
   const saveButton = $('settings-save');
@@ -12,6 +12,23 @@ function createSettings(call, openLibrary) {
   const accentNames = { rose: 'Rose', violet: 'Violet', blue: 'Blue', teal: 'Teal', amber: 'Amber', lime: 'Lime' };
   const wallpapers = { twilight: 'Twilight', aurora: 'Aurora', orbit: 'Orbit', solid: 'Plain' };
   const tabs = [...$('settings-nav').querySelectorAll('button')];
+  const search = $('settings-search');
+  const tools = {
+    workspaces: createWorkspaceManager(call, open, close),
+    library: createLibraryDialog(call, open, close),
+    resources: createResourceMonitor(call, open, close),
+  };
+  for (const tool of Object.values(tools)) dialog.append(tool.dialog);
+  const terms = {
+    appearance: 'theme accent color density motion',
+    newtab: 'search engine google duckduckgo bing wallpaper background clock links new tab',
+    workspaces: 'account setup label archive restore delete',
+    library: 'history bookmarks downloads permissions camera microphone notifications location',
+    privacy: 'private window blocker ads trackers panic profiles cleaner clear data',
+    resources: 'monitor cpu memory ram suspend tabs',
+    about: 'version updates installer',
+  };
+  let tool;
   let saved = defaults;
   let draft, opener, busy;
   let lastClock;
@@ -84,7 +101,7 @@ function createSettings(call, openLibrary) {
     paint(draft);
     saveButton.disabled = !dirty();
     notice();
-    for (const canvas of dialog.querySelectorAll('canvas')) {
+    for (const canvas of form.querySelectorAll('canvas')) {
       if (canvas.clientWidth) drawLandscape(canvas, canvas.dataset.scene || draft.wallpaper);
     }
     dialog.querySelector('.preview-links').hidden = !draft.quickLinks;
@@ -99,20 +116,79 @@ function createSettings(call, openLibrary) {
     }
   }
 
-  function section(name) {
+  const engine = $('settings-engine');
+  for (const option of $('engine').options) engine.add(option.cloneNode(true));
+  engine.onchange = async () => {
+    engine.disabled = true;
+    notice();
+    try {
+      if (!await call('searchEngine', engine.value)) throw Error();
+    } catch {
+      engine.value = $('engine').value;
+      notice('Could not change the search engine. Try again.');
+    } finally {
+      engine.disabled = false;
+    }
+  };
+
+  function filter() {
+    const query = search.value.trim().toLowerCase();
+    for (const tab of tabs) {
+      tab.hidden = !(tab.textContent.toLowerCase() + ' ' + terms[tab.dataset.panel]).includes(query);
+    }
+    $('settings-empty').hidden = tabs.some(tab => !tab.hidden);
+    $('settings-nav').classList.toggle('filtered', !!query);
+  }
+
+  function section(name, detail) {
+    if (tool?.locked?.()) return;
+    const nextTool = tools[name];
+    if (tool !== nextTool && tool?.canLeave?.() === false) return;
+    if (nextTool && dirty()) return notice('Save or cancel your appearance changes first.');
+    const query = search.value.trim().toLowerCase();
+    if (query && name === 'library') {
+      detail ||= ['history', 'downloads', 'permissions'].find(key => key.includes(query));
+      if (['camera', 'microphone', 'notifications', 'location'].includes(query)) detail = 'permissions';
+    }
+    search.value = '';
+    filter();
+    if (tool === tools.workspaces && tool === nextTool) return;
+    tool?.leave();
+    tool = nextTool;
+    form.hidden = !!tool;
+    if (name === 'newtab') engine.value = $('engine').value;
     if (name === 'privacy') loadPrivacy();
     else cancelReview();
     for (const tab of tabs) {
       const selected = tab.dataset.panel === name;
       tab.setAttribute('aria-pressed', String(selected));
-      $('panel-' + tab.dataset.panel).hidden = !selected;
-      if (selected) $('settings-heading').textContent = tab.textContent;
+      const panel = $('panel-' + tab.dataset.panel);
+      if (panel) panel.hidden = !selected;
+      if (selected) {
+        $('settings-heading').textContent = tab.textContent;
+        tab.focus();
+      }
+    }
+    if (tool) {
+      tool.enter(detail);
+      return;
+    }
+    if (name === 'privacy' && query) {
+      if ('profiles'.includes(query)) $('profiles').open = true;
+      if ('cleaner'.includes(query) || query === 'clear data') $('cleaner').open = true;
     }
     $('settings-scroll').scrollTop = 0;
     preview();
   }
+  search.oninput = filter;
+  search.onkeydown = event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      tabs.find(tab => !tab.hidden)?.click();
+    }
+  };
 
-  async function open(name, button) {
+  async function open(name, button, detail) {
     if (busy || !workspace || document.querySelector('dialog[open]')) return;
     busy = true;
     opener = button;
@@ -120,9 +196,10 @@ function createSettings(call, openLibrary) {
       if (!await call('manage', true)) throw Error();
       dialog.showModal();
       fill(saved);
-      section(name);
-      tabs.find(tab => tab.dataset.panel === name).focus();
+      section(name, detail);
     } catch {
+      tool?.leave();
+      tool = undefined;
       dialog.close();
       draft = undefined;
       await call('manage', false).catch(() => {});
@@ -146,12 +223,17 @@ function createSettings(call, openLibrary) {
         persisted = true;
       }
       if (!await call('manage', false)) throw Error();
+      tool?.leave();
+      tool = undefined;
       dialog.close();
       draft = undefined;
       paint(saved);
       (opener?.offsetWidth ? opener : $('settings-btn')).focus();
       return true;
     } catch {
+      if (tool) {
+        tool.dialog.querySelector('[role=status]').textContent = 'Could not close Settings. Try again.';
+      }
       notice(persisted || !commit ? 'Couldn’t close settings. Try again.' : 'Couldn’t save. Check disk space and try again.');
       return false;
     } finally {
@@ -168,8 +250,7 @@ function createSettings(call, openLibrary) {
   for (const tab of tabs) tab.onclick = () => { if (!busy) section(tab.dataset.panel); };
   for (const button of form.querySelectorAll('[data-library]')) {
     button.onclick = async () => {
-      if (dirty()) return notice('Save or cancel your changes before opening the library.');
-      if (await close()) openLibrary(button.dataset.library, $('settings-btn'));
+      section('library', button.dataset.library);
     };
   }
   form.onchange = ({ target }) => {
@@ -276,7 +357,8 @@ function createSettings(call, openLibrary) {
   $('clean-cancel').onclick = () => { cancelReview(); $('clean-preview').focus(); };
   dialog.oncancel = event => {
     event.preventDefault();
-    if (reviewToken && !$('panel-privacy').hidden && $('cleaner').open) $('clean-cancel').click();
+    if (tool) tool.dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+    else if (reviewToken && !$('panel-privacy').hidden && $('cleaner').open) $('clean-cancel').click();
     else close();
   };
   $('settings-reset').onclick = () => {
@@ -292,7 +374,7 @@ function createSettings(call, openLibrary) {
       if (target.clientWidth && draft) drawLandscape(target, target.dataset.scene || draft.wallpaper);
     }
   });
-  for (const canvas of dialog.querySelectorAll('canvas')) redraw.observe(canvas);
+  for (const canvas of form.querySelectorAll('canvas')) redraw.observe(canvas);
   return options => {
     saved = options || defaults;
     if (!draft) paint(saved);

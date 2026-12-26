@@ -1,4 +1,4 @@
-function createLibraryDialog(call) {
+function createLibraryDialog(call, showSettings, close) {
   const dialog = $('library-dialog');
   const nav = $('library-nav');
   const list = $('library-items');
@@ -18,7 +18,7 @@ function createLibraryDialog(call) {
     downloads: 'No downloads in this workspace.',
     permissions: 'No saved decisions. Access is blocked by default.',
   };
-  let owner, opener, section, page, offset, busy, downloadsQueued, searchTimer, searchQueued;
+  let owner, section, page, offset, busy, downloadsQueued, searchTimer, searchQueued;
 
   function message(text, error = false) {
     status.textContent = text;
@@ -149,40 +149,28 @@ function createLibraryDialog(call) {
     }
   }
 
-  async function close() {
+  function leave() {
     resetView();
-    if (!await call('manage', false)) throw Error();
     dialog.close();
     ownerLabel.textContent = '';
     delete ownerLabel.dataset.color;
-    const focus = opener;
-    owner = opener = undefined;
-    (focus?.offsetWidth && !focus.disabled ? focus : $('library-btn')).focus();
+    owner = undefined;
   }
 
   function open(name, from = $('library-btn')) {
-    if (document.querySelector('dialog[open]') || !workspace) return;
-    const opening = workspace;
+    showSettings('library', from, name);
+  }
+
+  function enter(name = 'bookmarks') {
     performAction(async () => {
       resetView();
-      if (!await call('manage', true)) throw Error();
-      try {
-        ownerLabel.textContent = opening.name;
-        ownerLabel.dataset.color = opening.color;
-        dialog.showModal();
-        owner = opening;
-        opener = from;
-        await load(name === 'save' ? 'bookmarks' : name, 0);
-        if (name === 'save' && page.url) folder.focus();
-        else nav.querySelector('[aria-pressed="true"]').focus();
-      } catch (error) {
-        if (!dialog.open) {
-          ownerLabel.textContent = '';
-          delete ownerLabel.dataset.color;
-          await call('manage', false);
-        }
-        throw error;
-      }
+      owner = workspace;
+      ownerLabel.textContent = owner.name;
+      ownerLabel.dataset.color = owner.color;
+      dialog.show();
+      await load(name === 'save' ? 'bookmarks' : name, 0);
+      if (name === 'save' && page.url) folder.focus();
+      else nav.querySelector('[aria-pressed="true"]').focus();
     });
   }
 
@@ -257,5 +245,5 @@ function createLibraryDialog(call) {
     run('setPermission', { tabId: page.tabId, origin: page.origin, permission: $('permission-type').value,
       decision: event.submitter.value }, 'Permission saved.');
   };
-  return open;
+  return { dialog, enter, leave, locked: () => busy };
 }

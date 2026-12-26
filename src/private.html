@@ -2,28 +2,110 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <link rel="stylesheet" href="style.css">
   <title>OMNID | Private Browsing</title>
+  <link rel="icon" href="brand/omnid-mark.png">
+  <link rel="stylesheet" href="manager.css">
+  <link rel="stylesheet" href="library.css">
+  <link rel="stylesheet" href="settings.css">
+  <link rel="stylesheet" href="resources.css">
+  <link rel="stylesheet" href="organizer.css">
   <link rel="stylesheet" href="private.css">
-  <script src="private.js" defer></script>
 </head>
 <body>
-  <header class="chrome">
-    <form id="navigation" aria-label="Private browsing navigation">
-      <span class="mode">Private</span>
-      <button type="button" id="back" aria-label="Back" title="Back" disabled>&larr;</button>
-      <button type="button" id="forward" aria-label="Forward" title="Forward" disabled>&rarr;</button>
-      <button type="button" id="reload" aria-label="Reload" title="Reload" disabled>&#x21bb;</button>
-      <input type="text" id="address" aria-label="Search or enter an address" placeholder="Search or enter an address"
-        aria-keyshortcuts="Control+L" title="Search or enter an address (Ctrl+L)"
-        autocomplete="off" autocapitalize="none" spellcheck="false">
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5Z"/><path d="m9 12 2 2 4-5"/></symbol>
+    <symbol id="google-mark" viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="#4285f4" d="M22.6 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.94a5.08 5.08 0 0 1-2.2 3.33v2.76h3.56c2.08-1.92 3.3-4.75 3.3-8.1Z"/>
+      <path fill="#34a853" d="M12 23c2.97 0 5.46-.98 7.28-2.65l-3.56-2.76A6.64 6.64 0 0 1 5.5 14.12H1.83v2.84A11 11 0 0 0 12 23Z"/>
+      <path fill="#fbbc05" d="M5.5 14.12a6.62 6.62 0 0 1 0-4.24V7.04H1.83a11 11 0 0 0 0 9.92Z"/>
+      <path fill="#ea4335" d="M12 5.35c1.62 0 3.06.55 4.2 1.65l3.15-3.15A10.55 10.55 0 0 0 12 1 11 11 0 0 0 1.83 7.04L5.5 9.88A6.6 6.6 0 0 1 12 5.35Z"/>
+    </symbol>
+    <symbol id="chat-mark" viewBox="0 0 24 24" fill="#54dfb8" aria-hidden="true"><path d="M22 11.5a10 10 0 0 1-13.8 9.25L2 22l1.3-6A10 10 0 1 1 22 11.5Z"/><path d="M8 12h.1m3.9 0h.1m3.9 0h.1" stroke="#132527" stroke-linecap="round" stroke-width="2.2"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5.5 5.5"/></symbol>
+    <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+    <symbol id="pin" viewBox="0 0 24 24"><path d="m15 3 6 6m-1-1-6 6v4l-8-8h4l6-6M4 20l6-6"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="warning" viewBox="0 0 24 24"><path d="m10 4-8 14q-1 3 2 3h16q3 0 2-3L14 4q-2-3-4 0ZM12 10v4m0 3v.2"/></symbol>
+  </svg>
+  <aside aria-label="Private browsing">
+    <div class="logo" title="OMNID Web Browser"><img src="brand/omnid-mark.png" alt="OMNID" draggable="false"></div>
+    <div class="private-badge" title="Private browsing"><svg aria-hidden="true"><use href="#shield"/></svg></div>
+    <button id="private-add" title="New private tab (Ctrl+T)" aria-label="New private tab"><svg><use href="#plus"/></svg></button>
+  </aside>
+  <header>
+    <div id="tabs">
+      <div id="tab-list" role="tablist" aria-label="Open tabs"></div>
+      <button id="new-tab" aria-label="New tab" title="New tab (Ctrl+T)"><svg><use href="#plus"/></svg></button>
+    </div>
+    <form id="nav" aria-label="Navigation">
+      <button type="button" id="back" aria-label="Back" title="Back (Alt+Left)"><svg><use href="#arrow"/></svg></button>
+      <button type="button" id="forward" aria-label="Forward" title="Forward (Alt+Right)"><svg class="flip"><use href="#arrow"/></svg></button>
+      <button type="button" id="reload" aria-label="Reload"><svg><use href="#refresh"/></svg></button>
+      <div class="omnibox">
+        <svg id="site-icon" aria-hidden="true"><use href="#search"/></svg>
+        <input id="address" aria-label="Search or enter URL" placeholder="Search or enter URL" autocomplete="off" spellcheck="false" maxlength="8191">
+        <button aria-label="Go" title="Go"><svg class="flip"><use href="#arrow"/></svg></button>
+      </div>
+      <span class="private-mode"><svg aria-hidden="true"><use href="#shield"/></svg>Private</span>
+      <button type="button" id="pin-tab" title="Pin tab" aria-label="Pin tab"><svg><use href="#pin"/></svg></button>
     </form>
-    <p class="disclosure">Closing this window clears its private browsing data. Saved downloads remain on disk.</p>
-    <p id="status" role="status"></p>
   </header>
   <main>
-    <p>Websites and network operators can still see your activity.</p>
+    <section id="home" aria-label="New tab">
+      <canvas id="landscape" aria-hidden="true"></canvas>
+      <div id="start">
+        <time id="clock"></time>
+        <div id="date"></div>
+        <form id="search-form" role="search">
+          <label id="engine-picker" title="Change search engine">
+            <svg class="engine-logo" viewBox="0 0 24 24" aria-hidden="true"><use href="#google-mark"/></svg>
+            <span id="engine-name" hidden></span><svg class="caret"><use href="#chevron"/></svg>
+            <select id="engine" aria-label="Search engine">
+              <option value="google">Google</option>
+              <option value="duckduckgo">DuckDuckGo</option>
+              <option value="bing">Bing</option>
+            </select>
+          </label>
+          <input id="query" aria-label="Search the web or open a website" placeholder="Search the web or enter a URL" autocomplete="off" maxlength="8191">
+          <button aria-label="Search"><svg class="flip"><use href="#arrow"/></svg></button>
+        </form>
+        <nav id="links" aria-label="Quick links">
+          <button data-url="https://mail.google.com/"><span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path stroke="#ea4335" stroke-width="4" d="m3 6 9 7 9-7"/><path stroke="#4285f4" d="M3 19V7" stroke-width="4"/><path stroke="#34a853" d="M21 19V7" stroke-width="4"/><path stroke="#bb2427" stroke-width="4" d="m3 6 2 1.5"/><path stroke="#fbbc04" stroke-width="4" d="m21 6-2 1.5"/></svg>
+          </span>Gmail</button>
+          <button data-url="https://chatgpt.com/"><span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chat-mark"/></svg>
+          </span>ChatGPT</button>
+          <button data-url="https://www.youtube.com/"><span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="0" y="4" width="24" height="16" rx="5" fill="#ff2341"/><path fill="white" d="M10 8v8l7-4Z"/></svg>
+          </span>YouTube</button>
+          <button data-url="https://drive.google.com/"><span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#ffcc39" d="M8 2h8l8 14h-8z"/><path fill="#4285f4" d="M0 16h24l-4 6H4z"/><path fill="#24b478" d="M8 2h8L4 22l-4-6z"/><path fill="#f34336" d="M8 2h8l-4 7z"/><path fill="#1760be" d="M16 16h8l-4 6Z"/></svg>
+          </span>Drive</button>
+          <button data-url="https://github.com/"><span>
+            <svg viewBox="0 0 24 24" fill="#f5f4ff" aria-hidden="true"><path d="M12 1a11 11 0 0 0-3.47 21.44c.55.1.75-.24.75-.53v-2c-3.06.66-3.7-1.3-3.7-1.3-.5-1.27-1.22-1.61-1.22-1.61-1-.68.07-.67.07-.67 1.1.08 1.68 1.13 1.68 1.13.98 1.68 2.57 1.2 3.2.92.1-.71.39-1.2.7-1.48-2.44-.28-5-1.22-5-5.44 0-1.2.42-2.19 1.13-2.96-.1-.28-.48-1.4.11-2.92 0 0 .92-.3 3.02 1.13a10.5 10.5 0 0 1 5.5 0c2.1-1.43 3.02-1.13 3.02-1.13.6 1.52.22 2.64.11 2.92A4.26 4.26 0 0 1 19 11.46c0 4.23-2.57 5.15-5.02 5.43.4.34.75 1.02.75 2.07v2.95c0 .29.2.64.76.53A11 11 0 0 0 12 1Z"/></svg>
+          </span>GitHub</button>
+        </nav>
+      </div>
+      <footer>Closing this window clears private browsing data. Saved files remain.<br>Sites and network operators can still see your activity.</footer>
+    </section>
+    <section id="failure" hidden role="alert">
+      <svg><use href="#warning"/></svg>
+      <h1 id="failure-title">Page couldn’t load</h1>
+      <p id="reason"></p>
+      <button id="retry" class="primary">Try again</button>
+      <button id="return">Back</button>
+    </section>
   </main>
+  <script src="landscape.js"></script>
+  <script src="browser-chrome.js"></script>
+  <script src="private.js"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 // Keep the website detached for the entire modal lifetime, including native confirmations.
-function createWorkspaceManager(call) {
+function createWorkspaceManager(call, showSettings, close) {
   const dialog = $('workspace-manager');
   const list = $('workspace-list');
   const form = $('workspace-details');
@@ -13,7 +13,6 @@ function createWorkspaceManager(call) {
   const summary = $('manager-summary');
   let setup = false;
   let selected;
-  let opener;
   let busy = false;
 
   for (const color of ['rose', 'violet', 'teal', 'blue', 'amber', 'lime']) {
@@ -108,34 +107,19 @@ function createWorkspaceManager(call) {
     else $('manage-' + selected.id).focus();
   }
 
-  async function open(event) {
-    if (busy || dialog.open) return;
-    busy = true;
-    opener = event.currentTarget;
-    try {
-      if (!await call('manage', true)) throw Error();
-      const state = await call('get');
-      dialog.showModal();
-      present(state, state.active, opener === $('account-entry') || opener === $('account-tools'));
-    } catch {
-      dialog.close();
-      await call('manage', false);
-      opener.title = 'Could not open workspaces. Try again.';
-    } finally {
-      busy = false;
-    }
+  function open(event) {
+    const button = event.currentTarget;
+    showSettings('workspaces', button, button === $('account-entry') || button === $('account-tools'));
   }
 
-  async function close() {
-    if (busy) return;
+  async function enter(accountSetup) {
     busy = true;
     try {
-      if (!await call('manage', false)) throw Error();
-      dialog.close();
-      (opener?.offsetWidth ? opener : $('account-tools')).focus();
-      return true;
+      const state = await call('get');
+      dialog.show();
+      present(state, state.active, !!accountSetup);
     } catch {
-      notice('Could not return to the browser. Try again.', true);
+      await close();
     } finally {
       busy = false;
     }
@@ -181,6 +165,12 @@ function createWorkspaceManager(call) {
       || account.value !== (selected.label || '');
   }
 
+  function canLeave() {
+    if (!hasDraft()) return true;
+    notice('Save or undo your changes before leaving Workspaces.', true);
+    return false;
+  }
+
   async function openProvider(provider) {
     if (busy || !setup || !dialog.open) return;
     if (hasDraft()) {
@@ -212,10 +202,10 @@ function createWorkspaceManager(call) {
   };
   $('open-google').onclick = () => openProvider('google');
   $('open-chatgpt').onclick = () => openProvider('chatgpt');
-  $('manager-close').onclick = close;
-  dialog.oncancel = event => { event.preventDefault(); close(); };
+  $('manager-close').onclick = () => { if (!busy) close(); };
+  dialog.oncancel = event => { event.preventDefault(); if (!busy) close(); };
   $('manager-new').onclick = async () => {
-    if (await close()) $('new-workspace').click();
+    if (!busy && await close()) $('new-workspace').click();
   };
   name.oninput = () => name.setCustomValidity(name.value.trim() ? '' : 'Enter a workspace name.');
   form.onsubmit = event => {
@@ -231,4 +221,5 @@ function createWorkspaceManager(call) {
     ? run('restoreWorkspace', selected.id, 'Workspace restored.')
     : run('archiveWorkspace', selected.id, 'Workspace archived.');
   remove.onclick = () => run('deleteWorkspace', selected.id, 'Workspace deleted.');
+  return { dialog, enter, canLeave, locked: () => busy, leave: () => dialog.close() };
 }

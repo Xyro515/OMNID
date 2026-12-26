@@ -1,5 +1,5 @@
 // Poll only during an open monitor session. Never persist samples or page labels.
-function createResourceMonitor(call) {
+function createResourceMonitor(call, showSettings, closeSettings) {
   const dialog = $('resource-monitor');
   const trigger = $('resources-btn');
   const closeButton = $('resource-close');
@@ -152,18 +152,18 @@ function createResourceMonitor(call) {
     if (!current || session !== current || !dialog.open || current.closing || current.action === 'select') return;
     current.closing = true;
     clearTimeout(current.timer);
-    try {
-      if (!await call('manage', false)) throw Error();
-      session = undefined;
-      dialog.removeAttribute('aria-busy');
-      dialog.close();
-      clearPanel();
-      trigger.focus();
-    } catch {
+    if (!await closeSettings()) {
       current.closing = false;
-      status.textContent = 'Couldn’t close the monitor. Try again.';
       schedule(current);
     }
+  }
+
+  function leave() {
+    clearTimeout(session.timer);
+    session = undefined;
+    dialog.removeAttribute('aria-busy');
+    dialog.close();
+    clearPanel();
   }
 
   async function act(current, tabId, name) {
@@ -191,27 +191,20 @@ function createResourceMonitor(call) {
     else await sample(current);
   }
 
-  async function open() {
-    if (session || !workspace || document.querySelector('dialog[open]')) return;
-    const current = { id: workspace.id, rows: new Map(), revision: 0, cpu: [], memory: [] };
-    session = current;
-    try {
-      if (!await call('manage', true) || workspace.id !== current.id) throw Error();
-      clearPanel();
-      $('resource-owner').textContent = workspace.name;
-      $('resource-owner').dataset.color = workspace.color;
-      $('resource-live').textContent = 'Sampling…';
-      dialog.showModal();
-      dialog.querySelector('.monitor-scroll').scrollTop = 0;
-      closeButton.focus();
-      await sample(current);
-    } catch {
-      session = undefined;
-      dialog.close();
-      await call('manage', false).catch(() => {});
-      trigger.title = 'Resource monitor unavailable. Try again.';
-      trigger.focus();
-    }
+  function open() {
+    showSettings('resources', trigger);
+  }
+
+  function enter() {
+    session = { id: workspace.id, rows: new Map(), revision: 0, cpu: [], memory: [] };
+    clearPanel();
+    $('resource-owner').textContent = workspace.name;
+    $('resource-owner').dataset.color = workspace.color;
+    $('resource-live').textContent = 'Sampling…';
+    dialog.show();
+    dialog.querySelector('.monitor-scroll').scrollTop = 0;
+    closeButton.focus();
+    sample(session);
   }
 
   dialog.oncancel = event => { event.preventDefault(); close(session); };
@@ -219,4 +212,5 @@ function createResourceMonitor(call) {
   refresh.onclick = () => sample(session);
   trigger.onclick = open;
   window.browser.onResources(open);
+  return { dialog, enter, leave, locked: () => session?.closing || session?.action === 'select' };
 }

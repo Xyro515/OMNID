@@ -53,12 +53,16 @@ function fixture() {
     isCrashed() { return false; }
     setWindowOpenHandler(handler) { this.popup = handler; }
     getURL() { return this.mainFrame.url; }
+    getTitle() { return this.title || ''; }
     focus() { this.focused = true; }
     reload() { navigations.push('reload'); }
+    stop() { navigations.push('stop'); }
     async loadURL(url) {
+      this.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: false });
       this.mainFrame.url = url;
       navigations.push(url);
       this.emit('did-navigate', {}, url);
+      this.emit('did-stop-loading');
     }
     close() {
       this.destroyed = true;
@@ -70,12 +74,17 @@ function fixture() {
       super();
       this.options = options;
       this.webContents = new Contents(options.webPreferences);
-      this.contentView = { addChildView: view => { this.view = view; } };
+      this.views = new Set();
+      this.contentView = {
+        addChildView: view => { this.views.add(view); this.view = view; },
+        removeChildView: view => this.views.delete(view),
+      };
     }
     isDestroyed() { return this.webContents.isDestroyed(); }
     getContentSize() { return [640, 420]; }
     setTitle(title) { this.title = title; }
     focus() { this.focused = true; }
+    close() { this.destroy(); }
     async loadFile(file) { this.webContents.mainFrame.url = pathToFileURL(file).href; }
     destroy() {
       this.webContents.close();
@@ -117,6 +126,155 @@ function fixture() {
 function event() {
   return { prevented: false, preventDefault() { this.prevented = true; } };
 }
+
+function command(win) {
+  const shell = win.webContents;
+  return (name, value) => shell.command({ sender: shell, senderFrame: shell.mainFrame }, name, value);
+}
+
+test('private tabs share only their window session and keep independent navigation state', async () => {
+  const { open, navigations, filters } = fixture();
+  const appearance = { theme: 'plum' };
+  const overlay = { height: 46, color: '#191120', symbolColor: '#ececf5' };
+  const win = open({ appearance, overlay });
+  const request = command(win);
+  const first = win.view;
+  const initial = request('get');
+  assert.equal(initial.tabs.length, 1);
+  const [firstTab] = initial.tabs;
+  assert.equal(initial.active, firstTab.id);
+  assert.deepEqual(firstTab, {
+    id: firstTab.id, url: 'about:blank', title: 'New tab', error: null, loading: false,
+    pinned: false, favicon: undefined, iconRevision: undefined,
+  });
+  assert.equal(initial.url, '');
+  assert.deepEqual(initial.appearance, appearance);
+  assert.equal(win.options.titleBarStyle, 'hidden');
+  assert.deepEqual(win.options.titleBarOverlay, overlay);
+  assert.deepEqual(first.bounds, { x: 68, y: 98, width: 572, height: 322 });
+  assert.equal(first.visible, false);
+
+  assert.equal(request('navigate', 'first.test'), true);
+  first.webContents.title = 'First page';
+  first.webContents.emit('page-title-updated', {}, 'First page');
+  assert.equal(first.visible, true);
+  assert.equal(request('tab'), true);
+  const second = win.view;
+  const secondId = request('get').active;
+  assert.notEqual(secondId, firstTab.id);
+  assert.equal(second.webContents.session, first.webContents.session);
+  assert.deepEqual(filters, [first.webContents.session]);
+  assert.equal(first.visible, false);
+  assert.equal(second.visible, false);
+  assert.deepEqual(win.webContents.lastMessage, ['private:focus-address']);
+  assert.equal(request('select', 'unknown'), false);
+  assert.equal(request('searchEngine', 'unknown'), false);
+  assert.equal(request('searchEngine', 'bing'), true);
+  assert.equal(request('navigate', 'second query'), true);
+  assert.equal(navigations.at(-1), 'https://www.bing.com/search?q=second%20query');
+  assert.equal(request('pin', secondId), true);
+  assert.deepEqual(request('get').tabs.map(tab => tab.id), [secondId, firstTab.id]);
+  assert.equal(request('get').tabs[0].pinned, true);
+
+  const failedURL = 'https://failed.test/';
+  second.webContents.emit('did-start-navigation', { isMainFrame: true, url: failedURL });
+  second.webContents.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', failedURL, true);
+  assert.equal(request('get').url, failedURL);
+  assert.equal(request('get').failed, true);
+  assert.equal(second.visible, false);
+  assert.deepEqual(win.webContents.lastMessage, ['private:state', request('get')]);
+  assert.equal(request('select', firstTab.id), true);
+  assert.equal(request('get').url, 'https://first.test/');
+  assert.equal(request('get').failed, false);
+  assert.equal(request('get').tabs[1].title, 'First page');
+  assert.equal(first.visible, true);
+  first.webContents.emit('did-start-navigation', { isMainFrame: true, url: failedURL });
+  assert.equal(request('get').tabs[1].loading, true);
+  assert.equal(request('stop'), true);
+  assert.equal(navigations.at(-1), 'stop');
+  assert.equal(request('get').tabs[1].loading, false);
+
+  assert.equal(request('close', secondId), true);
+  assert.equal(second.webContents.isDestroyed(), true);
+  assert.deepEqual([...win.views], [first]);
+  assert.equal(win.isDestroyed(), false);
+  assert.equal(request('close', firstTab.id), true);
+  await new Promise(setImmediate);
+  assert.equal(win.isDestroyed(), true);
+  assert.equal(first.webContents.isDestroyed(), true);
+  assert.equal(first.webContents.session.cleared, true);
+});
+
+test('private shortcuts switch, navigate, and close from the active tab or shell', () => {
+  const { open, navigations } = fixture();
+  const win = open();
+  const request = command(win);
+  const shell = win.webContents;
+  function press(contents, key, modifiers) {
+    const input = event();
+    contents.emit('before-input-event', input, { type: 'keyDown', key, ...modifiers });
+    return input.prevented;
+  }
+  const ctrl = { control: true };
+  const firstId = request('get').active;
+  const first = win.view.webContents;
+  request('navigate', 'first.test');
+  assert.equal(press(first, 'T', ctrl), true);
+  const secondId = request('get').active;
+  const second = win.view.webContents;
+  assert.equal(press(first, 'W', ctrl), false);
+  request('navigate', 'second.test');
+  assert.equal(press(second, 'ArrowLeft', { alt: true }), true);
+  assert.equal(press(second, 'ArrowRight', { alt: true }), true);
+  assert.equal(press(second, 'R', ctrl), true);
+  assert.deepEqual(navigations.slice(-3), ['back', 'forward', 'reload']);
+
+  assert.equal(press(second, 'Tab', ctrl), true);
+  assert.equal(request('get').active, firstId);
+  assert.equal(press(first, 'Tab', { ...ctrl, shift: true }), true);
+  assert.equal(request('get').active, secondId);
+  assert.equal(press(second, 'L', ctrl), true);
+  assert.equal(shell.focused, true);
+  assert.deepEqual(shell.lastMessage, ['private:focus-address']);
+  assert.equal(press(shell, 'W', ctrl), true);
+  assert.equal(request('get').active, firstId);
+  assert.equal(second.isDestroyed(), true);
+  assert.equal(press(first, 'W', ctrl), true);
+  assert.equal(win.isDestroyed(), true);
+});
+
+test('private favicons publish pixels for background tabs and clear on document changes', { timeout: 2000 }, async () => {
+  const { open } = fixture();
+  const win = open();
+  const request = command(win);
+  const first = win.view;
+  const firstId = request('get').active;
+  request('navigate', 'first.test');
+  request('tab');
+  const active = request('get').active;
+  const pixels = new Uint8Array(4096).fill(42);
+  first.webContents.executeJavaScriptInIsolatedWorld = async () => pixels.buffer;
+
+  await new Promise(resolve => {
+    const frame = win.webContents.mainFrame;
+    const send = frame.send;
+    frame.send = (channel, snapshot) => {
+      send(channel, snapshot);
+      if (channel === 'private:state' && snapshot.tabs.find(tab => tab.id === firstId).favicon) resolve();
+    };
+    first.webContents.emit('page-favicon-updated', {}, ['data:image/png;base64,AA==']);
+  });
+  assert.equal(request('get').active, active);
+  assert.equal(first.visible, false);
+  const icon = request('get').tabs.find(tab => tab.id === firstId);
+  assert.deepEqual(icon.favicon, pixels);
+  assert.equal(typeof icon.iconRevision, 'number');
+  request('select', firstId);
+  request('navigate', 'other.test');
+  assert.equal(request('get').tabs[0].favicon, undefined);
+  assert.equal(request('get').tabs[0].iconRevision, undefined);
+  win.destroy();
+});
 
 test('private windows isolate memory sessions and close their owned popup trees', async () => {
   const { open, partitions, filters, popup } = fixture();

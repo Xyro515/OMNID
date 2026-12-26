@@ -1,13 +1,3 @@
-function siteIcon(tab, fallback) {
-  if (tab.error) return icon('warning');
-  if (tab.favicon?.byteLength !== 4096) return icon(tab.suspended ? 'moon' : fallback);
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 32;
-  canvas.setAttribute('aria-hidden', 'true');
-  canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(tab.favicon), 32, 32), 0, 0);
-  return canvas;
-}
-
 function createOrganizer() {
   const modal = $('organizer');
   const search = $('tab-search');

@@ -292,9 +292,17 @@
   <dialog id="settings-dialog" aria-labelledby="settings-title">
     <nav id="settings-nav" aria-label="Settings sections">
       <h2 id="settings-title">Settings</h2>
+      <input id="settings-search" type="search" aria-label="Search settings" placeholder="Search" autocomplete="off">
+      <span id="settings-empty" role="status" hidden>No matching settings</span>
+      <small>Browser</small>
       <button data-panel="appearance"><svg aria-hidden="true"><use href="#palette"/></svg>Appearance</button>
       <button data-panel="newtab"><svg aria-hidden="true"><use href="#picture"/></svg>New tab</button>
+      <button data-panel="workspaces"><svg aria-hidden="true"><use href="#account"/></svg>Workspaces</button>
+      <small>Data &amp; activity</small>
+      <button data-panel="library"><svg aria-hidden="true"><use href="#books"/></svg>Library</button>
       <button data-panel="privacy"><svg aria-hidden="true"><use href="#shield"/></svg>Privacy</button>
+      <small>System</small>
+      <button data-panel="resources"><svg aria-hidden="true"><use href="#pulse"/></svg>Resources</button>
       <button data-panel="about"><svg aria-hidden="true"><use href="#info"/></svg>About</button>
       <div class="settings-brand"><img src="brand/omnid-mark.png" alt="">OMNID</div>
     </nav>
@@ -327,6 +335,10 @@
           </label>
         </section>
         <section id="panel-newtab" hidden>
+          <label class="settings-row">
+            <span>Search engine<small>Changes immediately for this profile.</small></span>
+            <select id="settings-engine" aria-label="Default search engine"></select>
+          </label>
           <div id="newtab-preview" aria-hidden="true">
             <canvas></canvas>
             <span id="preview-time"></span>
@@ -478,6 +490,7 @@
     <div id="org-status" role="status"></div>
   </dialog>
   <script src="organizer.js"></script>
+  <script src="browser-chrome.js"></script>
   <script src="ui.js"></script>
 </body>
 </html>
