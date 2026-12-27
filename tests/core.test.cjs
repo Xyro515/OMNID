@@ -262,6 +262,36 @@ function exampleState() {
   return { active: work.id, searchEngine: 'google', workspaces: [personal, work] };
 }
 
+test('clipboard shortcuts and context menu target only the original focused document', async () => {
+  const { win, visible, getMenu } = await startWithState(JSON.stringify(exampleState()));
+  const page = [...visible][0].webContents;
+  const popup = deliverPopup(page);
+  for (const contents of [win.webContents, page, popup.webContents]) {
+    const events = [];
+    contents.focus();
+    contents.copy = () => events.push('copy');
+    contents.paste = () => events.push('paste');
+    contents.pasteAndMatchStyle = () => events.push('plain');
+    const key = (key, extra = {}) => contents.emit('before-input-event', { preventDefault() {} },
+      { type: 'keyDown', key, control: true, ...extra });
+    key('c');
+    key('v');
+    key('V', { shift: true });
+    key('v', { alt: true });
+    key('c', { isComposing: true });
+    assert.deepEqual(events, ['copy', 'paste', 'plain']);
+    contents.emit('context-menu', {}, { isEditable: true, editFlags: { canPaste: true, canCopy: false } });
+    const menu = getMenu();
+    assert.equal(menu.find(entry => entry.label === 'Copy').enabled, false);
+    const paste = menu.find(entry => entry.label === 'Paste');
+    paste.click();
+    assert.equal(events.length, 4);
+    contents.emit('did-navigate', {}, 'https://example.test/next');
+    paste.click();
+    assert.equal(events.length, 4);
+  }
+});
+
 test('new workspaces start with an offline tab and restore distinct IDs', () => {
   const state = exampleState();
   for (const workspace of state.workspaces) {

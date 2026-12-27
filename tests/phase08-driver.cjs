@@ -13,6 +13,7 @@ assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
 assert.equal(step, 'security')
 assert.equal(path.dirname(profile), path.resolve(os.tmpdir()))
 assert.match(path.basename(profile), /^identity-smoke-[\w-]+$/)
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 
@@ -47,7 +48,22 @@ async function check() {
   const untrusted = 'https://127.0.0.1:' + server.address().port
   const errors = []
   dialog.showErrorBox = title => errors.push(title)
+  const decisions = []
+  const wrapped = new Set()
   app.on('session-created', partition => {
+    // Exercise the site's Copy button without touching the Windows clipboard.
+    const install = partition.setPermissionRequestHandler.bind(partition)
+    partition.setPermissionRequestHandler = handler => {
+      wrapped.add(partition)
+      install((wc, name, done, details) => {
+        if (!name.startsWith('clipboard-')) return handler(wc, name, done, details)
+        handler(wc, name, allowed => {
+          decisions.push([name, allowed])
+          done(false)
+        }, details)
+      })
+    }
+
     partition.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, done) => {
       const site = new URL(details.url).origin
       done({ cancel: site !== origin && site !== untrusted })
@@ -93,6 +109,36 @@ async function check() {
     assert.deepEqual(await page.executeJavaScript(limited), absent)
     assert.deepEqual(await page.mainFrame.frames[0].executeJavaScript(limited), absent)
     assert.equal(await page.executeJavaScript('Notification.requestPermission()'), 'denied')
+    win.focus()
+    page.focus()
+    await until('page focus', () => page.isFocused())
+    assert.ok(wrapped.has(partition))
+    await page.executeJavaScript("navigator.clipboard.writeText('OMNID fixture').catch(() => {})")
+    await page.executeJavaScript("navigator.clipboard.writeText('OMNID fixture').catch(() => {})", true)
+    assert.equal(decisions.length, 2)
+    assert.equal(decisions[0][1], false)
+    assert.deepEqual(decisions[1], ['clipboard-sanitized-write', true])
+    // Send real key events, intercepting only the final Chromium edit calls.
+    for (const target of [shell, page]) {
+      target.focus()
+      await until('editing focus', () => target.isFocused())
+      const actions = []
+      const original = { copy: target.copy, paste: target.paste, pasteAndMatchStyle: target.pasteAndMatchStyle }
+      try {
+        await target.executeJavaScript(`document.addEventListener('keydown', window.blockEdit = event => {
+          if (event.ctrlKey) event.preventDefault()
+        })`)
+        for (const action of Object.keys(original)) target[action] = () => actions.push(action)
+        for (const [keyCode, modifiers] of [['C', ['control']], ['V', ['control']], ['V', ['control', 'shift']]]) {
+          for (const type of ['keyDown', 'keyUp']) target.sendInputEvent({ type, keyCode, modifiers })
+        }
+        await until('clipboard shortcuts', () => actions.length >= 3)
+        assert.deepEqual(actions, Object.keys(original))
+      } finally {
+        Object.assign(target, original)
+        await target.executeJavaScript("document.removeEventListener('keydown', window.blockEdit)")
+      }
+    }
     const opened = once(page, 'did-create-window')
     await page.executeJavaScript('void window.open("/popup")', true)
     const [popup] = await opened

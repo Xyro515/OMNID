@@ -1,6 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { pageURL, permissionOrigin, usableWorkspace } = require('./core.cjs');
+const { allowCopy } = require('./editing.cjs');
 
 function requestedPermissions(permission, details, checking) {
   if (permission === 'notifications') return ['notifications'];
@@ -59,6 +60,11 @@ function createServices({ library, currentPage, owns, chooseFile, changed, faile
     partition.setPermissionCheckHandler((contents, permission, origin, details) =>
       permitted(contents, permission, origin, details, true));
     partition.setPermissionRequestHandler((contents, permission, callback, details) => {
+      if (permission === 'clipboard-sanitized-write') {
+        allowCopy(contents, details, () => usableWorkspace(workspace) && currentPage(workspace) === contents &&
+          contents.session === partition && owns(workspace, contents)).then(callback);
+        return;
+      }
       const allowed = permitted(contents, permission, details?.requestingUrl, details, false);
       if (allowed && permission === 'media' && !mediaDocuments.has(contents)) {
         mediaDocuments.add(contents);

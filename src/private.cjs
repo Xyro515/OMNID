@@ -3,6 +3,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { address, canRun, newTab, pageURL } = require('./core.cjs');
 const { trackIcon } = require('./favicon.cjs');
+const { bindEditing, allowCopy } = require('./editing.cjs');
 
 const chromeFile = path.join(__dirname, 'private.html');
 const chromeURL = pathToFileURL(chromeFile).href;
@@ -16,9 +17,13 @@ function deny(event) {
   event.preventDefault();
 }
 
-function denyPermissions(partition) {
+function denyPermissions(partition, activePage) {
   partition.setPermissionCheckHandler(() => false);
-  partition.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  partition.setPermissionRequestHandler((contents, permission, callback, details) => {
+    if (activePage && permission === 'clipboard-sanitized-write') {
+      allowCopy(contents, details, () => activePage(contents)).then(callback);
+    } else callback(false);
+  });
   partition.setDevicePermissionHandler(() => false);
   partition.setDisplayMediaRequestHandler((_request, callback) => callback({}));
 }
@@ -30,14 +35,14 @@ function downloadName(filename) {
 }
 
 function openPrivate({
-  BrowserWindow, WebContentsView, session, dialog, securePreferences, searchEngine = 'google',
+  BrowserWindow, WebContentsView, session, dialog, Menu, securePreferences, searchEngine = 'google',
   appearance, overlay, installFilter,
   hidden = () => false, onDownloadActivity = () => {},
 }) {
   const key = `private-${randomUUID()}`;
   const partition = session.fromPartition(key, { cache: false });
   const shellSession = session.fromPartition(`${key}-chrome`, { cache: false });
-  denyPermissions(partition);
+  denyPermissions(partition, page => !hidden() && owns(page) && active?.view.webContents === page);
   denyPermissions(shellSession);
   shellSession.on('will-download', deny);
   installFilter(partition);
@@ -102,6 +107,7 @@ function openPrivate({
   }
 
   function bindShortcuts(contents, popup = false) {
+    bindEditing(contents, popup ? popups.get(contents) : win, Menu, hidden);
     contents.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown' || input.meta || input.isComposing || !trustedFrame()) return;
       if (contents !== shell && !owns(contents)) return;

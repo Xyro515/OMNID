@@ -57,6 +57,7 @@ Select the workspace name beside the address bar or the four-square button at th
 
 - Switch workspaces with the left sidebar. Its **+** creates a workspace. Enter a name and choose **Create**, or press **Escape** to cancel. Confirm account identity on the website itself.
 - Press **Ctrl+L** to type an HTTP or HTTPS address, hostname or search. Bare hostnames use HTTPS and loopback addresses such as `localhost:3000` use HTTP.
+- In Windows, use **Ctrl+C**, **Ctrl+X**, **Ctrl+V** or **Ctrl+Shift+V** for copy, cut, paste or plain-text paste. Right-click a selection or text field for the editing menu. A focused site's Copy button can write to the clipboard after a user action. For a site that requests automatic clipboard access, paste directly into its text field instead.
 - Choose Google, DuckDuckGo or Bing beside the new-tab search field. This choice applies to both search fields across all workspaces. The default is Google. The new-tab page loads locally and opens a shortcut site only when you select it.
 - Use **Ctrl+T** to open a tab and **Ctrl+W** to close it. Closing the last tab leaves a new blank tab. Right-click a tab or choose **…** for pinning, duplication, moving and closing. Duplicates open with fresh navigation history in the same workspace.
 - Drag tabs or use **Ctrl+Shift+Page Up/Down** to reorder them. Pinned tabs stay together on the left. Use the mouse wheel over a crowded strip to scroll.

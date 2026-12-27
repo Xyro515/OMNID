@@ -9,6 +9,7 @@ const { environment, powershell, thumbprint, trust, upgradeCode, versionNumber }
 const root = path.resolve(__dirname, '../..');
 const runtime = path.join(root, 'node_modules/electron/dist');
 const sources = [
+  'editing.cjs',
   'personalization.cjs', 'personalize.js', 'wallpaper.js', 'personalize.css', 'arrow.svg',
   'privacy.cjs', 'panic.cjs', 'paused.html', 'paused.css',
   'private.cjs', 'private-preload.cjs', 'private.html', 'private.css', 'private.js',

@@ -5,6 +5,7 @@ const { openStore } = require('./storage.cjs');
 const { openProfiles, createFilter } = require('./privacy.cjs');
 const { installPanic } = require('./panic.cjs');
 const { openPrivate } = require('./private.cjs');
+const { bindEditing } = require('./editing.cjs');
 const { randomUUID } = require('node:crypto');
 const filters = new Map();
 const privateTransfers = new Set();
@@ -302,7 +303,8 @@ function deny(event) {
   event.preventDefault();
 }
 
-function protect(contents, workspace, partition) {
+function protect(contents, workspace, partition, owner = win) {
+  bindEditing(contents, owner, Menu, hidden);
   trackContents(workspace, contents);
   function ownsPage() {
     return usableWorkspace(workspace) && !contents.isDestroyed() && !closingContents.has(contents);
@@ -334,7 +336,7 @@ function protect(contents, workspace, partition) {
     children.add(page);
     page.once('destroyed', () => children.delete(page));
     if (!hidden() && ownsPage() && page.session === partition) {
-      protect(page, workspace, partition);
+      protect(page, workspace, partition, child);
       protectPopupTitle(child, workspace);
     } else {
       trackContents(workspace, page);
@@ -976,7 +978,7 @@ function libraryAction(workspace, name, arg) {
 function launchPrivate() {
   if (hidden() || win.isDestroyed()) return false;
   openPrivate({
-    BrowserWindow, WebContentsView, session, dialog, securePreferences, hidden,
+    BrowserWindow, WebContentsView, session, dialog, Menu, securePreferences, hidden,
     searchEngine: state.searchEngine, appearance: state.appearance,
     overlay: process.platform === 'win32' ? titleBarOverlay(state.appearance.theme) : undefined,
     installFilter: partition => createFilter().install(partition),
@@ -1427,6 +1429,7 @@ async function start() {
   win.webContents.on('before-mouse-event', (_event, mouse) => {
     if (mouse.type === 'mouseDown') keepProviderShellFocus();
   });
+  bindEditing(win.webContents, win, Menu, hidden);
   bindShortcuts(win.webContents);
   ipcMain.handle('command', command);
   let recoveredShell = false;

@@ -365,6 +365,19 @@ test('panic preserves established private navigation and denies new popups', () 
   win.destroy();
 });
 
+test('private tabs, toolbar and popups route paste to the focused contents', () => {
+  const { open, popup } = fixture();
+  const win = open();
+  const page = win.view.webContents;
+  for (const target of [win.webContents, page, popup(page, 'https://example.test/').webContents]) {
+    let pasted = 0;
+    target.isFocused = () => true;
+    target.paste = () => pasted++;
+    target.emit('before-input-event', event(), { type: 'keyDown', control: true, key: 'v' });
+    assert.equal(pasted, 1);
+  }
+});
+
 test('private sessions deny permissions and only confirmed, owned downloads get a save path', () => {
   const { open, popup, savePrompts, saveChoices } = fixture();
   const win = open();

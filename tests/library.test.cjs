@@ -70,6 +70,27 @@ function fixture(options = {}) {
   return { a, b, page: current, session, origin, services, grants, downloads };
 }
 
+test('website Copy requires a focused active top document with a gesture and never grants reads', async () => {
+  const { page, session, origin } = fixture();
+  const details = { requestingUrl: page.getURL(), isMainFrame: true };
+  const request = (permission, change = {}) =>
+    new Promise(resolve => session.request(page, permission, resolve, { ...details, ...change }));
+  const write = 'clipboard-sanitized-write';
+  page.isDestroyed = () => false;
+  page.isFocused = () => true;
+  page.executeJavaScriptInIsolatedWorld = async () => true;
+  assert.equal(await request(write), true);
+  assert.equal(await request('clipboard-read'), false);
+  assert.equal(await request('deprecated-sync-clipboard-read'), false);
+  assert.equal(await request(write, { isMainFrame: false }), false);
+  assert.equal(await request(write, { requestingUrl: 'https://other.test/' }), false);
+  assert.equal(session.check(page, write, origin, details), false);
+  page.executeJavaScriptInIsolatedWorld = async () => false;
+  assert.equal(await request(write), false);
+  page.executeJavaScriptInIsolatedWorld = async () => { page.isFocused = () => false; return true; };
+  assert.equal(await request(write), false);
+});
+
 test('permission grants require the same top frame, origin and active owner on check and request', () => {
   const { a, page, session, origin, grants, services } = fixture();
   const details = { requestingUrl: page.getURL(), isMainFrame: true, mediaTypes: ['audio', 'video'] };
