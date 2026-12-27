@@ -1,0 +1,62 @@
+doubleclick.net
+googlesyndication.com
+googleadservices.com
+adnxs.com
+adsrvr.org
+taboola.com
+outbrain.com
+amazon-adsystem.com
+criteo.com
+google-analytics.com
+analytics.google.com
+hotjar.com
+scorecardresearch.com
+clarity.ms
+pixel.wp.com
+bat.bing.com
+ads.linkedin.com
+adservice.google.com
+ad.doubleclick.net
+ads.youtube.com
+ads.twitter.com
+ads.reddit.com
+advertising.com
+adform.net
+adroll.com
+ads.yahoo.com
+ads.pubmatic.com
+casalemedia.com
+criteo.net
+openx.net
+rubiconproject.com
+smartadserver.com
+adcolony.com
+adsafeprotected.com
+moatads.com
+popads.net
+popcash.net
+propellerads.com
+trafficjunky.net
+zedo.com
+quantserve.com
+securepubads.g.doubleclick.net
+strict hotjar.io
+strict api.segment.io
+strict cdn.segment.com
+strict api.mixpanel.com
+strict api-js.mixpanel.com
+strict api.amplitude.com
+strict cdn.amplitude.com
+strict fullstory.com
+strict mouseflow.com
+strict snap.licdn.com
+strict analytics.tiktok.com
+strict static.ads-twitter.com
+strict events.redditmedia.com
+strict mc.yandex.ru
+strict plausible.io
+strict analytics.twitter.com
+strict tracking.truste.com
+strict log.pinterest.com
+strict browser-intake-datadoghq.com
+strict stats.g.doubleclick.net

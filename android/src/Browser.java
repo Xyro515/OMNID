@@ -30,6 +30,110 @@ public class Browser extends Activity {
     private View home;
     private boolean work;
     private int accent;
+    private android.content.SharedPreferences shieldPrefs;
+    private Shield shield;
+    private ImageButton shieldButton;
+    private int updateGeneration;
+
+    private void startShield() {
+        shieldPrefs = getSharedPreferences(work ? "work-shield" : "personal-shield", MODE_PRIVATE);
+        try {
+            shield = new Shield(Shield.read(getAssets().open("shield-hosts.txt")));
+        } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+        shield.configure(shieldPrefs.getInt("mode", 1), shieldPrefs.getStringSet("allowed", java.util.Collections.emptySet()));
+        if (shieldPrefs.getBoolean("updates", false)) {
+            try { shield.update(shieldPrefs.getString("extra", "")); }
+            catch (IllegalArgumentException ignored) { shieldPrefs.edit().remove("updated").remove("extra").apply(); }
+            updateShield();
+        }
+    }
+    private void updateShield() {
+        if (System.currentTimeMillis() - shieldPrefs.getLong("updated", 0) < 86400000L) return;
+        int generation = ++updateGeneration;
+        new Thread(() -> {
+            java.net.HttpURLConnection connection = null;
+            try {
+                connection = (java.net.HttpURLConnection) new java.net.URL(
+                    "https://raw.githubusercontent.com/Xyro515/OMNID/main/src/shield-hosts.txt").openConnection();
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(5000);
+                connection.setReadTimeout(5000);
+                if (connection.getResponseCode() != 200) return;
+                String text = Shield.read(connection.getInputStream());
+                new Shield(text); // Validate the entire list before replacing the cache.
+                runOnUiThread(() -> {
+                    if (generation != updateGeneration || isDestroyed()) return;
+                    shield.update(text);
+                    shieldPrefs.edit().putString("extra", text).putLong("updated", System.currentTimeMillis()).apply();
+                });
+            } catch (java.io.IOException | IllegalArgumentException ignored) {
+                // Offline or invalid list. Continue using the last known rules.
+            } finally { if (connection != null) connection.disconnect(); }
+        }, "Shield rules").start();
+    }
+    private void shieldMenu() {
+        WebView owner = active;
+        String site = Shield.origin(owner.getUrl());
+        int mode = shieldPrefs.getInt("mode", 1);
+        java.util.Set<String> allowed = new java.util.HashSet<>(shieldPrefs.getStringSet("allowed", java.util.Collections.emptySet()));
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(20), dp(8), dp(20), dp(8));
+        panel.addView(heading((work ? "Work" : "Personal") + "  /  " + shield.total() + " blocked this session", 14, accent));
+        RadioGroup modes = new RadioGroup(this);
+        String[] names = {"Off", "Standard", "Strict"};
+        for (int i = 0; i < names.length; i++) {
+            RadioButton option = new RadioButton(this);
+            option.setId(View.generateViewId());
+            option.setText(names[i]);
+            option.setMinHeight(dp(48));
+            modes.addView(option);
+            if (mode == i) modes.check(option.getId());
+        }
+        panel.addView(modes);
+        panel.addView(heading("Standard blocks known ads and trackers. Strict adds analytics and page filters that may break sites.", 13, INK));
+        CheckBox allow = new CheckBox(this);
+        if (site != null) {
+            panel.addView(heading(site + "  /  " + shield.count(site) + " blocked", 13, accent));
+            allow.setText("Allow ads and trackers here");
+            allow.setMinHeight(dp(48));
+            allow.setChecked(allowed.contains(Shield.key(site)));
+            panel.addView(allow);
+        }
+        CheckBox updates = new CheckBox(this);
+        updates.setText("Check GitHub for rules on startup (daily)");
+        updates.setMinHeight(dp(48));
+        updates.setChecked(shieldPrefs.getBoolean("updates", false));
+        panel.addView(updates);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(panel);
+        showDialog(new AlertDialog.Builder(this).setTitle("OMNID Shield").setView(scroll)
+            .setNegativeButton("Cancel", null).setPositiveButton("Save", (dialog, which) -> {
+                if (owner != active || !java.util.Objects.equals(site, Shield.origin(owner.getUrl()))) {
+                    Toast.makeText(this, "Page changed. Reopen Shield.", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                int chosen = modes.indexOfChild(modes.findViewById(modes.getCheckedRadioButtonId()));
+                if (site != null) {
+                    if (allow.isChecked()) allowed.add(Shield.key(site)); else allowed.remove(Shield.key(site));
+                }
+                boolean enableUpdates = updates.isChecked();
+                boolean changed = enableUpdates != shieldPrefs.getBoolean("updates", false);
+                shield.configure(chosen, allowed);
+                android.content.SharedPreferences.Editor edit = shieldPrefs.edit().putInt("mode", chosen)
+                    .putStringSet("allowed", allowed).putBoolean("updates", enableUpdates);
+                if (!enableUpdates) {
+                    updateGeneration++;
+                    edit.remove("extra").remove("updated");
+                    shield.update("");
+                }
+                edit.apply();
+                if (changed && enableUpdates) updateShield();
+                refresh();
+                if (site != null) Toast.makeText(this, "Reload the page to apply all changes.", Toast.LENGTH_SHORT).show();
+            }).create());
+    }
+
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private GradientDrawable rounded(int color, int radius) {
@@ -131,6 +235,7 @@ public class Browser extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         work = this instanceof Work;
+        startShield();
         accent = work ? 0xff73ebce : 0xffff83a0;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -203,6 +308,8 @@ public class Browser extends Activity {
             }
             newTab();
         }), 1);
+        shieldButton = icon(R.drawable.ic_shield, "OMNID Shield", this::shieldMenu);
+        cell(tools, shieldButton, 1);
         cell(tools, count, 1);
         ImageButton add = icon(R.drawable.ic_add, "New tab", this::newTab);
         add.setBackground(surface(accent, 24));
@@ -249,6 +356,9 @@ public class Browser extends Activity {
             address.setText(active.getUrl());
             address.setSelection(0);
         }
+        int level = shield.level(Shield.origin(active.getUrl()));
+        shieldButton.setColorFilter(level == 0 ? 0xffadb4c4 : accent);
+        shieldButton.setContentDescription("OMNID Shield, " + (level == 0 ? "off" : level == 1 ? "standard" : "strict"));
         count.setText(String.valueOf(tabs.size()));
         count.setContentDescription("Manage tabs, " + tabs.size() + " open");
         reload.setEnabled(active.getUrl() != null);
@@ -284,6 +394,7 @@ public class Browser extends Activity {
         WebView page = new WebView(this);
         WebSettings prefs = page.getSettings();
         prefs.setJavaScriptEnabled(true);
+        prefs.setJavaScriptCanOpenWindowsAutomatically(false);
         prefs.setDomStorageEnabled(true);
         prefs.setAllowFileAccess(false);
         prefs.setAllowContentAccess(false);
@@ -293,16 +404,35 @@ public class Browser extends Activity {
         prefs.setDisplayZoomControls(false);
         CookieManager.getInstance().setAcceptThirdPartyCookies(page, false);
         page.setWebViewClient(new WebViewClient() {
+            // Interception runs off the UI thread. Never access the WebView from it.
+            private volatile String site;
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+                if (!shield.block(site, req.getUrl().toString(), req.isForMainFrame())) return null;
+                return new WebResourceResponse("text/plain", "UTF-8", 403, "Blocked by OMNID Shield",
+                    java.util.Collections.singletonMap("Cache-Control", "no-store"), new java.io.ByteArrayInputStream(new byte[0]));
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                if (req.isForMainFrame() && (req.isRedirect() || !req.hasGesture()) &&
+                        shield.block(site, req.getUrl().toString(), false)) return true;
                 return req.isForMainFrame() && !Address.site(req.getUrl().toString());
             }
             @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
+                site = Shield.origin(url);
                 if (active == v) refresh();
             }
             @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
                 if (active == v) refresh();
             }
             @Override public void onPageFinished(WebView v, String url) {
+                String selectors = shield.selectors(site);
+                if (!selectors.isEmpty() && url.equals(v.getUrl()) && site.equals(Shield.origin(url))) {
+                    // Only fixed, packaged selectors are inserted. No bridge to native code.
+                    v.evaluateJavascript("(()=>{if(location.origin!==" + org.json.JSONObject.quote(site) +
+                        "||document.getElementById('omnid-shield'))return;const style=document.createElement('style');" +
+                        "style.id='omnid-shield';style.textContent=" +
+                        org.json.JSONObject.quote(selectors + "{display:none!important}") +
+                        ";document.head?.append(style)})()", null);
+                }
                 if (active == v) refresh();
             }
         });

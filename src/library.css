@@ -71,3 +71,6 @@
   #library-main form { padding: 9px; }
   #library-dialog h2 { font-size: 18px; }
 }
+
+#shield-btn { color: var(--accent-text); }
+#shield-btn:is([data-mode="off"], [data-mode="excepted"]) { color: var(--muted); }

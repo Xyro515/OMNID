@@ -147,7 +147,7 @@ function workspaceSession(workspace) {
   if (!workspaceSessions.has(workspace.id)) {
     const partition = session.fromPartition('persist:workspace-' + workspace.id);
     services.install(partition, workspace);
-    const filter = createFilter();
+    const filter = createFilter(path.join(profiles.directory, 'shield-' + workspace.id + '.json'));
     filter.install(partition);
     filters.set(workspace.id, filter);
     workspaceSessions.set(workspace.id, partition);
@@ -306,6 +306,8 @@ function deny(event) {
 function protect(contents, workspace, partition, owner = win) {
   bindEditing(contents, owner, Menu, hidden);
   trackContents(workspace, contents);
+  const shield = filters.get(workspace.id);
+  shield.attach(contents);
   function ownsPage() {
     return usableWorkspace(workspace) && !contents.isDestroyed() && !closingContents.has(contents);
   }
@@ -317,7 +319,7 @@ function protect(contents, workspace, partition, owner = win) {
   contents.on('will-attach-webview', deny);
   contents.setWindowOpenHandler(details => {
     const { url, disposition } = details;
-    if (hidden() || !ownsPage() || !pageURL(url)) return { action: 'deny' };
+    if (hidden() || !ownsPage() || !pageURL(url) || shield.popup(contents, url)) return { action: 'deny' };
     if (opensTab(details)) {
       if (workspaceChanges.has(workspace.id) || win.isDestroyed()) return { action: 'deny' };
       const foreground = disposition !== 'background-tab' && !managing && workspace === currentWorkspace() &&
@@ -560,7 +562,10 @@ function stylePage(contents, workspace, url) {
 }
 
 function shellState() {
-  return { ...state, personalization: personalization(currentWorkspace()),
+  const owner = currentWorkspace();
+  const site = URL.parse(activeTab(owner).url)?.origin;
+  const shield = filters.get(owner.id)?.status(site);
+  return { ...state, shieldMode: shield?.excepted ? 'excepted' : shield?.mode, personalization: personalization(currentWorkspace()),
     onBattery: powerMonitor?.isOnBatteryPower() ?? false, split: validPair(currentWorkspace()) ? split : null };
 }
 
@@ -824,6 +829,7 @@ async function retireWorkspace(workspace, deleting) {
     await partition.clearAuthCache();
     await partition.closeAllConnections();
     if (!state.workspaces.includes(workspace) || !workspace.deleting) return false;
+    filters.get(id).remove();
     const next = { ...state, workspaces: state.workspaces.filter(candidate => candidate !== workspace) };
     save(next);
     state = next;
@@ -1002,7 +1008,11 @@ function launchPrivate() {
     BrowserWindow, WebContentsView, session, dialog, Menu, securePreferences, hidden,
     searchEngine: state.searchEngine, appearance: state.appearance,
     overlay: process.platform === 'win32' ? titleBarOverlay(state.appearance.theme) : undefined,
-    installFilter: partition => createFilter().install(partition),
+    installFilter: partition => {
+      const shield = createFilter();
+      shield.install(partition);
+      return shield;
+    },
     onDownloadActivity(window, active) {
       if (active) privateTransfers.add(window);
       else privateTransfers.delete(window);
@@ -1025,6 +1035,8 @@ function privacyAction(name, arg, workspace) {
   const filter = filters.get(id);
   switch (name) {
     case 'privateWindow': return launchPrivate();
+    case 'shieldMode': filter.mode(arg.mode); break;
+    case 'shieldUpdates': filter.auto(arg.updates); break;
     case 'blocking': filter.enable(arg.enabled); break;
     case 'allowSite':
       if (!site || site !== arg.site) return false;
@@ -1067,6 +1079,7 @@ function privacyAction(name, arg, workspace) {
       return true;
     }
   }
+  if (name === 'shieldMode' || name === 'blocking' || name === 'allowSite') publish(false);
   return { ...filter.status(site), profiles: profiles.list(), current: profiles.current };
 }
 
@@ -1114,6 +1127,8 @@ function perform(name, arg) {
     case 'get':
       return { ...shellState(), build: updater.info() };
     case 'privacy':
+    case 'shieldMode':
+    case 'shieldUpdates':
     case 'blocking':
     case 'allowSite':
     case 'profileAdd':

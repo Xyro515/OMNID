@@ -50,52 +50,5 @@ function openProfiles(root) {
   };
 }
 
-const domains = new Set([
-  'doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'adnxs.com',
-  'adsrvr.org', 'taboola.com', 'outbrain.com', 'amazon-adsystem.com', 'criteo.com',
-  'google-analytics.com', 'analytics.google.com', 'hotjar.com', 'scorecardresearch.com',
-  'clarity.ms', 'pixel.wp.com', 'bat.bing.com', 'ads.linkedin.com',
-]);
-
-// One filter per workspace session. No browsing log or online rule downloads.
-function createFilter() {
-  const exceptions = new Set();
-  const counts = new Map();
-  let enabled = true;
-  function block(site, url, type) {
-    if (!enabled || type === 'mainFrame' || !site || exceptions.has(site)) return false;
-    const target = URL.parse(url);
-    if (!target) return false;
-    const adPath = /^\/(?:ads\/(?:banner|adserver)\.js|tracking\/pixel\.gif)$/.test(target.pathname);
-    let host = target.hostname.toLowerCase().replace(/\.$/, '');
-    while (adPath || host.includes('.')) {
-      if (adPath || domains.has(host)) {
-        counts.set(site, (counts.get(site) || 0) + 1);
-        if (counts.size > 1000) counts.delete(counts.keys().next().value);
-        return true;
-      }
-      host = host.slice(host.indexOf('.') + 1);
-    }
-    return false;
-  }
-  return {
-    block,
-    status: site => ({ site, enabled, excepted: exceptions.has(site), count: counts.get(site) || 0 }),
-    enable(value) { enabled = value; },
-    allow(site, value) { if (value) exceptions.add(site); else exceptions.delete(site); },
-    install(partition) {
-      partition.webRequest?.onBeforeSendHeaders({ urls: ['http://*/*','https://*/*'] }, (request, done) => {
-        let cancel = false;
-        try {
-          const contents = request.webContents;
-          const page = contents && !contents.isDestroyed() && contents.session === partition
-            ? URL.parse(contents.getURL()) : null;
-          if (page && /^https?:$/.test(page.protocol)) cancel = block(page.origin, request.url, request.resourceType);
-        } catch { /* The page may have closed. */ }
-        done({ cancel });
-      });
-    },
-  };
-}
-
+const { createFilter } = require('./shield.cjs');
 module.exports = { openProfiles, createFilter, validName };

@@ -246,6 +246,8 @@ function canRun(state, command, arg) {
   if (command === 'profileAdd') return scoped('name') && workspaceName(arg.name);
   if (command === 'profileSwitch') return scoped('id') && typeof arg.id === 'string'
     && (arg.id === 'default' || uuid.test(arg.id));
+  if (command === 'shieldMode') return scoped('mode') && ['standard','strict','off'].includes(arg.mode);
+  if (command === 'shieldUpdates') return scoped('updates') && typeof arg.updates === 'boolean';
   if (command === 'blocking') return scoped('enabled') && typeof arg.enabled === 'boolean';
   if (command === 'allowSite') return scoped('site', 'allow') && typeof arg.allow === 'boolean'
     && typeof arg.site === 'string' && /^https?:/.test(arg.site) && URL.parse(arg.site)?.origin === arg.site;

@@ -11,7 +11,7 @@ const runtime = path.join(root, 'node_modules/electron/dist');
 const sources = [
   'editing.cjs',
   'personalization.cjs', 'personalize.js', 'wallpaper.js', 'personalize.css', 'arrow.svg',
-  'privacy.cjs', 'panic.cjs', 'paused.html', 'paused.css',
+  'privacy.cjs', 'shield.cjs', 'shield-hosts.txt', 'panic.cjs', 'paused.html', 'paused.css',
   'private.cjs', 'private-preload.cjs', 'private.html', 'private.css', 'private.js',
   'favicon.cjs', 'icon-cache.cjs', 'organization.cjs', 'organizer.css', 'organizer.js', 'appearance.cjs', 'brand/omnid-mark.png', 'brand/omnid-primary.png', 'core.cjs', 'index.html',
   'landscape.js', 'library-store.cjs', 'library.css', 'library.js', 'main.cjs', 'manager.css',

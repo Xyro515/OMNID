@@ -12,6 +12,8 @@
 
 [Phase 11](docs/phase-11.md) adds workspace ad and tracker blocking, a data cleaner and local browser profiles in **Settings → Privacy**. Press **Ctrl+Shift+N** for a private window or **F12** to hide and mute OMNID. Press F12 again to return. Recording can continue while hidden.
 
+**OMNID Shield** is on by default on Windows and Android. Select the shield near the address bar on Windows or in the bottom toolbar on Android. Choose Standard, Strict or Off, see blocked requests, or allow a site that needs an exception. Reload the page after changing protection. [Coverage and optional updates](docs/phase-11.md#omnid-shield)
+
 [Phase 10](docs/phase-10.md) adds **Ctrl+Shift+A** to find and organize tabs in your workspace. Group tabs, add emoji, switch to a vertical strip or compare two pages side by side. Press **F6** to switch panes. Regular and pinned tabs show the site's favicon when available.
 
 **Custom live wallpaper** — In **Settings → New tab**, click **Choose video or GIF** and select a local MP4, WebM or GIF up to 25 MB. Click **Save changes**. OMNID keeps a copy in the current workspace. The regular wallpaper appears on battery power or with reduced motion enabled.

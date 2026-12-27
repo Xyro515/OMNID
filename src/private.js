@@ -37,6 +37,7 @@ function render(state) {
 }
 
 bindNavigation();
+$('private-shield').onclick = () => call('shieldMenu');
 $('pin-tab').onclick = () => openMenu(current.id);
 $('private-add').onclick = $('new-tab').onclick;
 api.onState(render);

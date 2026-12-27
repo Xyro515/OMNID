@@ -85,6 +85,7 @@
           <svg id="site-icon" aria-hidden="true"><use href="#search"/></svg>
         </button>
         <input id="address" aria-label="Search or enter URL" placeholder="Search or enter URL" autocomplete="off" spellcheck="false" maxlength="8191">
+        <button type="button" id="shield-btn" aria-label="OMNID Shield" title="OMNID Shield" aria-haspopup="dialog"><svg><use href="#shield"/></svg></button>
         <button type="button" id="star-tab" aria-label="Bookmark this page" title="Bookmark this page (Ctrl+D)" aria-haspopup="dialog">
           <svg aria-hidden="true"><use href="#bookmark"/></svg>
         </button>
@@ -426,8 +427,11 @@
           </button>
           <div class="settings-row"><span>Panic button<small>Hide windows and mute audio. Recording can continue. Press again to return.</small></span><kbd>F12</kbd></div>
           <fieldset id="privacy-controls" disabled>
-            <label class="settings-row"><span>Block ads and trackers<small>Local rules for this workspace session. Reload the site after changes.</small></span>
-              <input type="checkbox" role="switch" id="block-ads"></label>
+            <label class="settings-row"><span>OMNID Shield<small id="shield-total"></small></span>
+              <select id="shield-mode"><option value="standard">Standard</option><option value="strict">Strict</option><option value="off">Off</option></select></label>
+            <small>Standard blocks known ads and trackers. Strict adds analytics and page filters that may break sites. Reload after changes.</small>
+            <label class="settings-row"><span>Automatic rule updates<small>Check GitHub when this workspace opens, once per day after a successful update. No browsing history is sent.</small></span>
+              <input type="checkbox" role="switch" id="shield-updates"></label>
             <label class="settings-row"><span>Allow ads and trackers on this site<small id="site-report"></small></span>
               <input type="checkbox" role="switch" id="allow-site"></label>
             <details id="cleaner">

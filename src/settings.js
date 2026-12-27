@@ -24,7 +24,7 @@ function createSettings(call) {
     newtab: 'speed dial links folder tiles shortcuts live gaming game hub search engine google duckduckgo bing video gif wallpaper background clock links new tab',
     workspaces: 'account setup label archive restore delete',
     library: 'history bookmarks downloads permissions camera microphone notifications location',
-    privacy: 'private window blocker ads trackers panic profiles cleaner clear data',
+    privacy: 'shield protection private window blocker ads trackers panic profiles cleaner clear data',
     resources: 'monitor cpu memory ram suspend tabs',
     about: 'version updates installer',
   };
@@ -334,7 +334,9 @@ function createSettings(call) {
         notice('Profile created. Switch when ready.');
       }
       profileSelection();
-      $('block-ads').checked = result.enabled;
+      $('shield-mode').value = result.mode || (result.enabled ? 'standard' : 'off');
+      $('shield-updates').checked = !!result.updates;
+      $('shield-total').textContent = (result.total || 0) + ' blocked in this workspace this session';
       $('allow-site').checked = result.excepted;
       $('allow-site').disabled = !result.site || !result.enabled;
       $('site-report').textContent = result.site ? result.site + ' · ' + result.count + ' blocked' : 'Visit a website first.';
@@ -342,13 +344,15 @@ function createSettings(call) {
     } catch {
       if (!valid()) return;
       cancelReview();
-      if (command === 'blocking' || command === 'allowSite') $('privacy-controls').disabled = true;
+      if (['shieldMode','shieldUpdates','allowSite'].includes(command)) $('privacy-controls').disabled = true;
       notice(command === 'profileAdd' ? 'Choose a unique profile name and check disk access.'
         : command === 'profileSwitch' ? 'Switch cancelled or unavailable. Finish downloads first.'
         : 'Could not complete this action. Reopen Privacy and try again.');
     }
   }
-  $('block-ads').onchange = event => request('blocking', { enabled: event.target.checked });
+  $('shield-mode').onchange = event => request('shieldMode', { mode: event.target.value });
+  $('shield-updates').onchange = event => request('shieldUpdates', { updates: event.target.checked });
+  $('shield-btn').onclick = () => open('privacy', $('shield-btn'));
   $('allow-site').onchange = event => request('allowSite', { site: siteOrigin, allow: event.target.checked });
   $('private-window').onclick = () => request('privateWindow');
   $('profile-select').onchange = profileSelection;

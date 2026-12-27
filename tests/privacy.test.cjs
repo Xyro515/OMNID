@@ -78,3 +78,91 @@ test('cleaner preserves older visits, sibling workspaces, files and active trans
   assert.equal(list('history').length, 1);
   assert.equal(lib.list(b.id, 'history', 0, 10).length, 1);
 });
+test('Shield separates modes, reloads workspace choices and leaves video content available', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omnid-shield-'));
+  t.after(() => fs.rmSync(root, {recursive:true,force:true}));
+  const file = path.join(root,'rules.json');
+  const a = createFilter(file), site = 'https://www.youtube.com';
+  assert.equal(a.block(site, site+'/api/stats/ads?x=1','xhr'), true);
+  assert.equal(a.block(site, site+'/youtubei/v1/player','xhr'), false);
+  assert.equal(a.block(site, 'https://r1.googlevideo.com/videoplayback','media'), false);
+  assert.equal(a.block(site, 'https://notyoutube.com/api/stats/ads','xhr'), false);
+  assert.equal(a.block(site, 'https://metrics.hotjar.io/track','xhr'), false);
+  a.mode('strict');
+  assert.equal(a.block(site, 'https://metrics.hotjar.io/track','xhr'), true);
+  assert.equal(a.block(site, 'https://ads.doubleclick.net','popup'), true);
+  a.allow(site,true);
+  const restored = createFilter(file);
+  assert.equal(restored.status(site).mode,'strict');
+  assert.equal(restored.block(site, 'https://ads.doubleclick.net','popup'), false);
+  assert.equal(restored.status(site).count,0);
+  assert.equal(createFilter().status(site).excepted,false);
+  assert.throws(() => restored.mode('bad'));
+  assert.ok(!fs.readFileSync(file,'utf8').includes('youtube'));
+  restored.mode('off');
+  assert.equal(restored.block('https://a.test','https://ad.doubleclick.net','script'),false);
+});
+
+test('Shield scopes cosmetic rules and redirect protection to the current page', () => {
+  const page = new (require('node:events').EventEmitter)();
+  const shield = createFilter();
+  let site = 'https://www.youtube.com', cancelled = 0;
+  const styles = [];
+  page.getURL = () => site;
+  page.insertCSS = async css => styles.push(css);
+  shield.attach(page);
+  page.emit('dom-ready');
+  assert.match(styles[0], /ytd-ad-slot-renderer/);
+  assert.doesNotMatch(styles[0], /(^|,)video[,{]/);
+  const redirect = url => page.emit('will-redirect', {
+    isMainFrame: true, url, preventDefault() { cancelled++; },
+  });
+  redirect('https://www.youtube.com/watch?v=example');
+  assert.equal(cancelled, 0);
+  redirect('https://ad.doubleclick.net/redirect');
+  assert.equal(cancelled, 1);
+  shield.allow(site, true);
+  redirect('https://ad.doubleclick.net/redirect');
+  assert.equal(cancelled, 1);
+  page.emit('dom-ready');
+  site = 'https://youtube.com.example.org';
+  page.emit('dom-ready');
+  assert.equal(styles.length, 1);
+  shield.mode('strict');
+  page.emit('dom-ready');
+  assert.match(styles[1], /adsbygoogle/);
+  assert.doesNotMatch(styles[1], /ytd-/);
+});
+
+test('Shield only fetches opted-in domain data and rejects unsafe or oversized replacements', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shield-refresh-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'rules.json');
+  let calls = 0, body = 'doubleclick.net\nnew.ads.test';
+  const download = async (url, options) => {
+    calls++;
+    assert.equal(new URL(url).host, 'raw.githubusercontent.com');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.credentials, 'omit');
+    return new Response(body);
+  };
+  const a = createFilter(file, download);
+  await a.refresh();
+  assert.equal(calls, 0);
+  await a.auto(true);
+  await a.refresh();
+  assert.equal(calls, 1);
+  const hit = f => f.block('https://example.test', 'https://new.ads.test/path', 'script');
+  assert.ok(hit(a));
+  for (body of ['doubleclick.net\n<script>', 'doubleclick.net\n' + 'a'.repeat(65536)]) {
+    const saved = JSON.parse(fs.readFileSync(file));
+    fs.writeFileSync(file, JSON.stringify({ ...saved, updated: 0 }));
+    const retry = createFilter(file, download);
+    await retry.refresh();
+    assert.ok(hit(retry));
+  }
+  await a.auto(false);
+  assert.equal(hit(a), false);
+  a.remove();
+  assert.equal(fs.existsSync(file), false);
+});

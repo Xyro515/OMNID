@@ -113,6 +113,10 @@ function render(state) {
     $('shortcuts').close();
     $('query').value = '';
   }
+  const shield = $('shield-btn');
+  shield.dataset.mode = state.shieldMode || 'standard';
+  shield.title = 'OMNID Shield (' + shield.dataset.mode + ')';
+  shield.setAttribute('aria-label', shield.title);
   renderNavigation(tab, switched, state);
 }
 

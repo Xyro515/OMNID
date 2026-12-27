@@ -45,7 +45,7 @@ function openPrivate({
   denyPermissions(partition, page => !hidden() && owns(page) && active?.view.webContents === page);
   denyPermissions(shellSession);
   shellSession.on('will-download', deny);
-  installFilter(partition);
+  const shield = installFilter(partition);
 
   const win = new BrowserWindow({
     title, width: 1000, height: 720, minWidth: 640, minHeight: 420,
@@ -141,6 +141,7 @@ function openPrivate({
   }
 
   function protect(contents) {
+    shield?.attach?.(contents);
     function guard(event, url) {
       if (!owns(contents) || !pageURL(event.url ?? url)) deny(event);
     }
@@ -149,7 +150,7 @@ function openPrivate({
     contents.on('will-attach-webview', deny);
     contents.setWindowOpenHandler(details => {
       const { url, disposition } = details;
-      if (hidden() || !owns(contents) || !pageURL(url)) return { action: 'deny' };
+      if (hidden() || !owns(contents) || !pageURL(url) || shield?.popup?.(contents, url)) return { action: 'deny' };
       if (opensTab(details)) {
         return {
           action: 'allow', outlivesOpener: true,
@@ -253,6 +254,26 @@ function openPrivate({
     switch (command) {
       case 'get':
         return state();
+      case 'shieldMenu': {
+        if (!shield || hidden() || !Menu || value !== undefined) return false;
+        const url = page.getURL();
+        const site = /^https?:/.test(url) ? new URL(url).origin : null;
+        const info = shield.status(site);
+        const valid = () => !hidden() && owns(page) && active.view.webContents === page && page.getURL() === url;
+        Menu.buildFromTemplate([
+          { label: 'OMNID Shield - ' + info.total + ' blocked in private window', enabled: false },
+          ...['standard', 'strict', 'off'].map(mode => ({
+            type: 'radio', label: mode[0].toUpperCase() + mode.slice(1), checked: mode === info.mode,
+            click() { if (valid()) shield.mode(mode); },
+          })),
+          { type: 'separator' },
+          { label: 'Allow this site (' + info.count + ' blocked)', type: 'checkbox',
+            enabled: !!site && info.enabled, checked: info.excepted,
+            click() { if (site && valid()) shield.allow(site, !info.excepted); } },
+          { label: 'Reload to apply all changes', enabled: !!site, click() { if (valid()) page.reload(); } },
+        ]).popup({ window: win });
+        return true;
+      }
       case 'dropLink': {
         const url = droppedURL(value?.url);
         if (!url || hidden() || value.tabId !== tab.id) return false;

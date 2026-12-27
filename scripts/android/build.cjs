@@ -24,10 +24,15 @@ const run = (command, args, env = {}) => execFileSync(command, args, {
 const sign = (args, env) => run(java('java'), ['-jar', path.join(tools, 'lib/apksigner.jar'), ...args], env);
 
 try {
+  const hosts = path.join(root, 'src/shield-hosts.txt');
+  fs.mkdirSync(path.join(temp, 'assets'));
+  fs.copyFileSync(hosts, path.join(temp, 'assets/shield-hosts.txt'));
   const address = path.join(android, 'src/Address.java');
-  run(java('javac'), ['--release', '11', '-d', 'unit', address, path.join(root, 'tests/AddressTest.java')]);
+  run(java('javac'), ['--release', '11', '-d', 'unit', address, path.join(root, 'tests/AddressTest.java'),
+    path.join(android, 'src/Shield.java'), path.join(root, 'tests/ShieldTest.java')]);
   run(java('java'), ['-ea', '-cp', 'unit', 'app.omnid.browser.preview.AddressTest']);
-  console.log('Passed address and scheme checks.');
+  run(java('java'), ['-ea', '-cp', 'unit', 'app.omnid.browser.preview.ShieldTest', hosts]);
+  console.log('Passed address, scheme and Shield checks.');
   fs.cpSync(path.join(android, 'res'), path.join(temp, 'res'), { recursive: true });
   fs.mkdirSync(path.join(temp, 'res/drawable-nodpi'));
   run(powershell, ['-NoProfile', '-NonInteractive', '-Command', `
@@ -41,10 +46,10 @@ try {
   `], { OMNID_MARK: path.join(root, 'src/brand/omnid-mark.png') });
   const code = version.split('.').reduce((value, part) => value * 1000 + Number(part), 0);
   run(tool('aapt2'), ['compile', '--dir', 'res', '-o', 'resources.zip']);
-  run(tool('aapt2'), ['link', '-I', platform, '--manifest', path.join(android, 'AndroidManifest.xml'),
+  run(tool('aapt2'), ['link', '-A', 'assets', '-I', platform, '--manifest', path.join(android, 'AndroidManifest.xml'),
     '--version-code', String(code), '--version-name', version + '-preview', '--java', 'generated',
     '-o', 'preview.apk', 'resources.zip']);
-  const source = ['Address', 'BrowserApp', 'Browser', 'Work'].map(file => path.join(android, 'src', file + '.java'));
+  const source = ['Address', 'Shield', 'BrowserApp', 'Browser', 'Work'].map(file => path.join(android, 'src', file + '.java'));
   run(java('javac'), ['-encoding', 'UTF-8', '-source', '8', '-target', '8', '-bootclasspath',
     [platform, path.join(tools, 'core-lambda-stubs.jar')].join(path.delimiter),
     '-d', 'classes', 'generated/app/omnid/browser/preview/R.java', ...source]);
