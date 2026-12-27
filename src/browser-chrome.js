@@ -172,15 +172,19 @@ list.addEventListener('wheel', event => {
   list.scrollLeft += event.deltaY;
 }, { passive: false });
 
+let displayedAddress;
 function showAddress() {
   address.value = current.url === 'about:blank' ? '' : current.url;
+  displayedAddress = address.value;
   address.parentElement.classList.remove('invalid');
   address.removeAttribute('aria-invalid');
 }
 
 function renderNavigation(tab, switched, state) {
   renderTabs(switched);
-  if (switched || document.activeElement !== address) showAddress();
+  // A native page can have focus while the shell still remembers the address input.
+  if (switched || document.activeElement !== address ||
+      (!document.hasFocus() && address.value === displayedAddress)) showAddress();
   $('back').disabled = !tab.canGoBack;
   $('forward').disabled = !tab.canGoForward;
   nav.classList.toggle('loading', !!tab.loading);

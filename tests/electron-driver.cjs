@@ -74,7 +74,7 @@ async function check() {
     await verify(page(), workspace, marker)
     for (const target of ['/popup', 'about:blank']) {
       const opened = once(page(), 'did-create-window')
-      await page().executeJavaScript("void window.open('" + target + "')", true)
+      await page().executeJavaScript("void window.open('" + target + "', '_blank', 'popup,width=480,height=420')", true)
       const [popup] = await opened
       if (target === 'about:blank') {
         assert.equal(popup.webContents.session, page().session)

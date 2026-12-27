@@ -6,6 +6,8 @@
 
 **Settings** (Ctrl+,) brings Appearance, New tab, Workspaces, Library, Privacy, Resources and About into one searchable panel. Type **downloads** or **permissions** and press Enter to jump to that section. Search engine changes apply immediately. Save or cancel appearance previews before opening a tool.
 
+**Links on Windows** that request a separate page open in a new tab in the same workspace or private window. Normal links still open in place. Sites can still request dedicated popups for dialogs such as sign-in.
+
 **Private windows** (Ctrl+Shift+N) use the regular tab strip, address bar, theme and new-tab page. The Private badge stays visible while you browse. Tabs and popups share one temporary session per private window. Closing the last tab ends that session. Files you save remain on disk.
 
 [Phase 11](docs/phase-11.md) adds workspace ad and tracker blocking, a data cleaner and local browser profiles in **Settings → Privacy**. Press **Ctrl+Shift+N** for a private window or **F12** to hide and mute OMNID. Press F12 again to return. Recording can continue while hidden.

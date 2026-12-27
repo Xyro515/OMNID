@@ -1,7 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { address, canRun, newTab, pageURL } = require('./core.cjs');
+const { address, canRun, newTab, opensTab, pageURL } = require('./core.cjs');
 const { trackIcon } = require('./favicon.cjs');
 const { bindEditing, allowCopy } = require('./editing.cjs');
 
@@ -147,8 +147,26 @@ function openPrivate({
     contents.on('will-navigate', guard);
     contents.on('will-redirect', guard);
     contents.on('will-attach-webview', deny);
-    contents.setWindowOpenHandler(({ url }) => {
+    contents.setWindowOpenHandler(details => {
+      const { url, disposition } = details;
       if (hidden() || !owns(contents) || !pageURL(url)) return { action: 'deny' };
+      if (opensTab(details)) {
+        return {
+          action: 'allow', outlivesOpener: true,
+          overrideBrowserWindowOptions: { webPreferences: { ...securePreferences, session: partition } },
+          createWindow(options) {
+            const entry = createTab(options);
+            if (disposition !== 'background-tab' && (active.view.webContents === contents || popups.has(contents))) {
+              active.focusOnCommit = false;
+              active.view.setVisible(false);
+              active = entry;
+              entry.focusOnCommit = true;
+            }
+            publish();
+            return entry.view.webContents;
+          },
+        };
+      }
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -299,9 +317,9 @@ function openPrivate({
     }
   }
 
-  function createTab() {
+  function createTab(link) {
     const tab = { ...newTab(), loading: false, error: null, pinned: false };
-    const view = new WebContentsView({ webPreferences: { ...securePreferences, session: partition } });
+    const view = new WebContentsView({ ...(link?.webContents && { webContents: link.webContents }), webPreferences: { ...securePreferences, session: partition } });
     const page = view.webContents;
     const entry = { tab, view, focusOnCommit: false };
     tabs.push(entry);

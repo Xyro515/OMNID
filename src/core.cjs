@@ -46,6 +46,14 @@ function address(value, engine = 'google') {
   return (searchEngines.get(engine) ?? searchEngines.get('google')) + encodeURIComponent(value.toWellFormed());
 }
 
+// Chromium reports ordinary target=_blank links and window.open(url) as tabs.
+// Keep dedicated dialogs and script-populated blank windows on the popup path.
+function opensTab({ url, disposition, features = '' }) {
+  return (disposition === 'foreground-tab' || disposition === 'background-tab' ||
+    (disposition === 'new-window' && !features)) &&
+    url !== blankURL && !!pageURL(url) && !/(?:^|,)\s*popup\s*(?:,|$|=\s*(?:yes|1|true)\b)/i.test(features);
+}
+
 function newTab() {
   return { id: randomUUID(), url: blankURL, title: 'New tab' };
 }
@@ -293,5 +301,5 @@ function canRun(state, command, arg) {
   return false;
 }
 
-module.exports = { address, canRun, newTab, newWorkspace, pageURL, permissionOrigin, pinnedCount, protectPath, providerURL, reopenURL,
+module.exports = { address, canRun, newTab, newWorkspace, opensTab, pageURL, permissionOrigin, pinnedCount, protectPath, providerURL, reopenURL,
   restore, restorePath, snapshot, usableWorkspace };

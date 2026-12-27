@@ -63,6 +63,21 @@ async function check() {
     assert.equal(await command('navigate', 'file:///offline-fixture'), false)
     await navigate('/alpha')
     const wc = view().webContents
+    await wc.executeJavaScript(`(() => {
+      const link = document.createElement('a')
+      link.href = '/linked'
+      link.target = '_blank'
+      document.body.append(link)
+      link.click()
+    })()`, true)
+    await until('linked tab', async () => (await workspace()).tabs.length === 2)
+    await loaded('/linked')
+    await until('linked address', () => evaluate('document.getElementById("address").value.endsWith("/linked")'))
+    assert.ok(await view().webContents.executeJavaScript('window.opener === null && !window.browser'))
+    assert.equal(view().webContents.session, wc.session)
+    assert.equal(wc.getURL(), origin + '/alpha')
+    assert.equal(await command('close', (await tab()).id), true)
+    assert.equal(view().webContents, wc)
     await navigate('/bravo')
     await until('back button enabled', () => evaluate('!document.getElementById("back").disabled'))
     await history('back', '/alpha')

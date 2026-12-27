@@ -137,7 +137,7 @@ async function check() {
   }
   async function popup(opener, url) {
     const created = once(opener, 'did-create-window')
-    await opener.executeJavaScript('void window.open(' + JSON.stringify(url) + ')', true)
+    await opener.executeJavaScript('void window.open(' + JSON.stringify(url) + ', "_blank", "popup,width=480,height=420")', true)
     const [child] = await created
     const wc = child.webContents
     await until('popup commit', () => !wc.isLoading() && !!wc.getURL())

@@ -121,7 +121,7 @@ async function check() {
   await until('private keyboard shortcut', () => keyboardPrivate.webContents.getURL().includes('private.html'))
   keyboardPrivate.destroy()
   const popupReady = once(normal, 'did-create-window')
-  await normal.executeJavaScript("void window.open('/child')")
+  await normal.executeJavaScript("void window.open('/child', '_blank', 'popup,width=480,height=420')")
   const [popup] = await popupReady
   popup.webContents.setAudioMuted(true)
   const send = target => {
@@ -183,7 +183,14 @@ async function check() {
   await until('first private address', () => inspectPrivate("document.getElementById('address').value.endsWith('/private-only')"))
   await inspectPrivate("document.querySelector('.tab:not(.active) .close').click()")
   await until('private tab disposed', () => secondPage.isDestroyed())
-  await isolated.executeJavaScript("void window.open('/private-child')")
+  await isolated.executeJavaScript("void window.open('/link-private')", true)
+  await until('new private link tab', () => inspectPrivate("document.querySelectorAll('.tab').length === 2 && document.getElementById('address').value.endsWith('/link-private')"))
+  const linked = privateWin.contentView.children.find(v => v.webContents && v.webContents !== isolated).webContents
+  assert.equal(linked.session, partition)
+  assert.equal(await linked.executeJavaScript('localStorage.owner'), 'private')
+  await inspectPrivate("document.querySelector('.tab.active .close').click()")
+  await until('private link tab disposed', () => linked.isDestroyed())
+  await isolated.executeJavaScript("void window.open('/private-child', '_blank', 'popup,width=480,height=420')")
   const [privatePopup] = await child
   assert.equal(privatePopup.webContents.session, partition)
   assert.equal(await isolated.executeJavaScript('typeof window.browser'), 'undefined')

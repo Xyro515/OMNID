@@ -20,7 +20,7 @@ const { version, updatePublisher } = require('../package.json');
 const updater = createUpdater({ version, publisher: updatePublisher, packaged: app.isPackaged }, dialog);
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { address, canRun, newTab, newWorkspace, pageURL, pinnedCount, providerURL, reopenURL,
+const { address, canRun, newTab, newWorkspace, opensTab, pageURL, pinnedCount, providerURL, reopenURL,
   permissionOrigin, usableWorkspace } = require('./core.cjs');
 
 const chromeFile = path.join(__dirname, 'index.html');
@@ -315,8 +315,27 @@ function protect(contents, workspace, partition, owner = win) {
   contents.on('will-navigate', guard);
   contents.on('will-redirect', guard);
   contents.on('will-attach-webview', deny);
-  contents.setWindowOpenHandler(({ url }) => {
+  contents.setWindowOpenHandler(details => {
+    const { url, disposition } = details;
     if (hidden() || !ownsPage() || !pageURL(url)) return { action: 'deny' };
+    if (opensTab(details)) {
+      if (workspaceChanges.has(workspace.id) || win.isDestroyed()) return { action: 'deny' };
+      const foreground = disposition !== 'background-tab' && !managing && workspace === currentWorkspace() &&
+        (owner !== win || visible?.webContents === contents || companion?.webContents === contents);
+      const tab = newTab();
+      if (!commitWorkspace(workspace, { ...workspace, tabs: [...workspace.tabs, tab],
+        active: foreground ? tab.id : workspace.active })) return { action: 'deny' };
+      return {
+        action: 'allow', outlivesOpener: true,
+        overrideBrowserWindowOptions: { webPreferences: { ...securePreferences, session: partition } },
+        createWindow(options) {
+          const view = tabView(workspace, tab, options);
+          if (foreground) providerFocus = { tabId: tab.id, keepShellFocus: false };
+          show();
+          return view.webContents;
+        },
+      };
+    }
     return {
       action: 'allow',
       overrideBrowserWindowOptions: {
@@ -349,10 +368,11 @@ function resetTab(tab) {
   Object.assign(tab, { loading: false, canGoBack: false, canGoForward: false, error: null });
 }
 
-function tabView(workspace, tab) {
+function tabView(workspace, tab, link) {
   if (views.has(tab.id)) return views.get(tab.id);
   const partition = workspaceSession(workspace);
   const view = new WebContentsView({
+    ...(link?.webContents && { webContents: link.webContents }),
     webPreferences: { ...securePreferences, backgroundThrottling: true, session: partition },
   });
   const contents = view.webContents;
@@ -475,7 +495,8 @@ function tabView(workspace, tab) {
     if (selected && win.isFocused()) win.webContents.focus();
     show();
   });
-  if (!paused) contents.loadURL(tab.url).catch(() => {});
+  // Chromium owns the initial request for an adopted link, including its referrer and POST body.
+  if (!paused && !link) contents.loadURL(tab.url).catch(() => {});
   return view;
 }
 

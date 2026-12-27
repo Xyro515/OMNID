@@ -140,7 +140,7 @@ async function check() {
       }
     }
     const opened = once(page, 'did-create-window')
-    await page.executeJavaScript('void window.open("/popup")', true)
+    await page.executeJavaScript('void window.open("/popup", "_blank", "popup,width=480,height=420")', true)
     const [popup] = await opened
     const child = popup.webContents
     await until('popup', () => child.getURL() === origin + '/popup' && !child.isLoading())

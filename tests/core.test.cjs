@@ -808,6 +808,28 @@ function commitPage(page, url) {
   page.emit('did-stop-loading');
 }
 
+test('background links keep the selected tab and explicit dialogs retain popup handling', async () => {
+  const { win, command, tabViews } = await startWithState();
+  const sender = win.webContents;
+  const workspace = () => {
+    const state = command({ sender, senderFrame: sender.mainFrame }, 'get');
+    return state.workspaces.find(w => w.id === state.active);
+  };
+  const original = workspace().active;
+  const page = tabViews[0].webContents;
+  const url = 'https://example.test/linked';
+  assert.equal(page.open({ url: 'file:///blocked', disposition: 'foreground-tab' }).action, 'deny');
+  assert.equal(page.open({ url, disposition: 'foreground-tab', features: 'popup=yes' }).createWindow, undefined);
+  assert.equal(page.open({ url: 'about:blank', disposition: 'foreground-tab' }).createWindow, undefined);
+  const link = page.open({ url, disposition: 'background-tab' });
+  const linked = link.createWindow({});
+  commitPage(linked, url);
+  assert.equal(workspace().active, original);
+  assert.equal(workspace().tabs.length, 2);
+  assert.equal(workspace().tabs[1].url, url);
+  assert.equal(linked.session, page.session);
+});
+
 test('shell, tabs and auth popups use explicit secure renderer preferences', async () => {
   const { win, tabViews } = await startWithState();
   const tab = tabViews[0];
