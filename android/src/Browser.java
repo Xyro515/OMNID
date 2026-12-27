@@ -3,11 +3,14 @@ package app.omnid.browser.preview;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.*;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -21,7 +24,8 @@ public class Browser extends Activity {
     private WebView active;
     private FrameLayout viewport;
     private EditText address;
-    private Button count, back, forward;
+    private Button count;
+    private ImageButton back, forward, reload;
     private ProgressBar progress;
     private View home;
     private boolean work;
@@ -34,6 +38,18 @@ public class Browser extends Activity {
         bg.setCornerRadius(dp(radius));
         return bg;
     }
+    private RippleDrawable surface(int color, int radius) {
+        return new RippleDrawable(ColorStateList.valueOf(0x33ffffff), rounded(color, radius), null);
+    }
+    private ImageButton icon(int resource, String label, Runnable action) {
+        ImageButton b = new ImageButton(this);
+        b.setImageResource(resource);
+        b.setBackground(surface(BASE, 24));
+        b.setContentDescription(label);
+        b.setTooltipText(label);
+        b.setOnClickListener(v -> action.run());
+        return b;
+    }
     private Button button(String text, String label, Runnable action) {
         Button b = new Button(this);
         b.setAllCaps(false);
@@ -43,20 +59,22 @@ public class Browser extends Activity {
         b.setPadding(dp(4), 0, dp(4), 0);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
-        b.setBackground(rounded(PANEL, 14));
+        b.setBackground(surface(PANEL, 16));
+        b.setSingleLine();
+        b.setEllipsize(TextUtils.TruncateAt.END);
         b.setContentDescription(label);
         b.setOnClickListener(v -> action.run());
         return b;
     }
     private LinearLayout row() {
         LinearLayout row = new LinearLayout(this);
-        row.setPadding(dp(6), dp(4), dp(6), dp(4));
+        row.setPadding(dp(4), dp(6), dp(4), dp(6));
         row.setGravity(Gravity.CENTER_VERTICAL);
         return row;
     }
     private void cell(LinearLayout row, View child, float weight) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(48), weight);
-        p.setMargins(dp(3), 0, dp(3), 0);
+        p.setMargins(dp(2), 0, dp(2), 0);
         row.addView(child, p);
     }
     private TextView heading(String text, int size, int color) {
@@ -79,17 +97,34 @@ public class Browser extends Activity {
         body.setPadding(dp(18), dp(18), dp(18), dp(18));
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.mark);
-        body.addView(mark, dp(70), dp(70));
+        body.addView(mark, dp(82), dp(82));
         TextView title = heading("OMNID", 30, INK);
         title.setLetterSpacing(.16f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         body.addView(title);
         body.addView(heading((work ? "Work" : "Personal") + " workspace", 16, accent));
+        Button search = button("Search the web", "Search or enter URL", () -> {
+            address.requestFocus();
+            getSystemService(InputMethodManager.class).showSoftInput(address, InputMethodManager.SHOW_IMPLICIT);
+        });
+        search.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0);
+        search.setCompoundDrawablePadding(dp(10));
+        search.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        search.setTextColor(0xffc8cde0);
+        search.setPaddingRelative(dp(18), 0, dp(16), 0);
+        search.setBackground(surface(PANEL, 28));
+        LinearLayout.LayoutParams bar = new LinearLayout.LayoutParams(-1, dp(56));
+        bar.setMargins(dp(6), dp(24), dp(6), dp(10));
+        body.addView(search, bar);
         LinearLayout sites = row();
         cell(sites, button("Google", "Open Google", () -> visit("https://www.google.com/")), 1);
         cell(sites, button("ChatGPT", "Open ChatGPT", () -> visit("https://chatgpt.com/")), 1);
         body.addView(sites);
-        body.addView(heading("Android preview  ·  HTTPS only", 13, 0xffbdc3db));
+        body.addView(heading("HTTPS only", 12, 0xffbdc3db));
+        scroll.addOnLayoutChangeListener((v, left, top, right, bottom, oldL, oldT, oldR, oldB) -> {
+            int side = Math.max(dp(18), (right - left - dp(480)) / 2);
+            body.setPadding(side, dp(18), side, dp(18));
+        });
         scroll.addView(body);
         return scroll;
     }
@@ -99,29 +134,38 @@ public class Browser extends Activity {
         accent = work ? 0xff73ebce : 0xffff83a0;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        root.setFocusableInTouchMode(true);
         root.setBackgroundColor(BASE);
+        LinearLayout tools = row();
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
             root.setOnApplyWindowInsetsListener((view, window) -> {
                 android.graphics.Insets pad = window.getInsets(WindowInsets.Type.systemBars() |
                     WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 view.setPadding(pad.left, pad.top, pad.right, pad.bottom);
+                tools.setVisibility(window.isVisible(WindowInsets.Type.ime()) ? View.GONE : View.VISIBLE);
                 return window;
             });
         }
         LinearLayout top = row();
-        Button space = button(work ? "Work" : "Personal", "Switch workspace", this::spaces);
+        String workspace = work ? "Work" : "Personal";
+        Button space = button(work ? "W" : "P", workspace + " workspace, switch workspace", this::spaces);
+        space.setTooltipText(workspace + " workspace");
+        space.setTypeface(Typeface.DEFAULT_BOLD);
+        space.setBackground(surface(work ? 0xff173b3d : 0xff402433, 24));
         space.setTextColor(accent);
-        top.addView(space, dp(84), dp(48));
+        top.addView(space, dp(48), dp(48));
         address = new EditText(this);
-        address.setHint("Search or enter URL");
-        address.setTextSize(15);
+        address.setHint("Search or URL");
+        address.setTextSize(16);
+        address.setTextColor(INK);
+        address.setHintTextColor(0xffbdc3db);
         address.setSingleLine();
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         address.setSelectAllOnFocus(true);
-        address.setBackground(rounded(PANEL, 18));
+        address.setBackground(rounded(PANEL, 24));
         address.setPadding(dp(12), 0, dp(12), 0);
         address.setOnEditorActionListener((v, action, event) -> {
             if (action != EditorInfo.IME_ACTION_GO && action != EditorInfo.IME_NULL) return false;
@@ -130,29 +174,40 @@ public class Browser extends Activity {
             else visit(url);
             return true;
         });
-        address.setOnFocusChangeListener((v, focus) -> { if (!focus) refresh(); });
+        address.setOnFocusChangeListener((v, focus) -> {
+            GradientDrawable field = rounded(PANEL, 24);
+            if (focus) field.setStroke(dp(2), accent);
+            address.setBackground(field);
+            if (!focus) refresh();
+        });
         cell(top, address, 1);
-        top.addView(button("↻", "Reload", () -> { if (active.getUrl() != null) active.reload(); }), dp(48), dp(48));
+        reload = icon(R.drawable.ic_reload, "Reload", () -> active.reload());
+        top.addView(reload, dp(48), dp(48));
         root.addView(top);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        root.addView(progress, -1, dp(3));
+        progress.setProgressTintList(ColorStateList.valueOf(accent));
+        root.addView(progress, -1, dp(2));
         viewport = new FrameLayout(this);
         root.addView(viewport, new LinearLayout.LayoutParams(-1, 0, 1));
         home = startPage();
-        LinearLayout tools = row();
-        back = button("←", "Go back", () -> active.goBack());
-        forward = button("→", "Go forward", () -> active.goForward());
+        back = icon(R.drawable.ic_back, "Go back", () -> active.goBack());
+        forward = icon(R.drawable.ic_forward, "Go forward", () -> active.goForward());
         count = button("1", "Manage tabs", this::tabMenu);
+        count.setTypeface(Typeface.DEFAULT_BOLD);
+        count.setTooltipText("Manage tabs");
         cell(tools, back, 1);
         cell(tools, forward, 1);
-        cell(tools, button("Home", "Open start page", () -> {
+        cell(tools, icon(R.drawable.ic_home, "Open start page", () -> {
             for (WebView tab : tabs) {
                 if (tab.getUrl() == null) { select(tab); return; }
             }
             newTab();
-        }), 1.4f);
+        }), 1);
         cell(tools, count, 1);
-        cell(tools, button("＋", "New tab", this::newTab), 1);
+        ImageButton add = icon(R.drawable.ic_add, "New tab", this::newTab);
+        add.setBackground(surface(accent, 24));
+        add.setColorFilter(BASE);
+        tools.addView(add, dp(48), dp(48));
         root.addView(tools);
         setContentView(root);
         newTab();
@@ -160,13 +215,24 @@ public class Browser extends Activity {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this::goBack);
     }
 
+    private void showDialog(AlertDialog dialog) {
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) window.setBackgroundDrawable(rounded(0xff191e2c, 22));
+        for (int action : new int[]{AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE}) {
+            Button button = dialog.getButton(action);
+            if (button == null) continue;
+            button.setAllCaps(false);
+            button.setTextColor(action == AlertDialog.BUTTON_POSITIVE ? accent : INK);
+        }
+    }
     private void spaces() {
-        new AlertDialog.Builder(this).setTitle("Switch workspace")
+        showDialog(new AlertDialog.Builder(this).setTitle("Switch workspace")
             .setSingleChoiceItems(new String[]{"Personal", "Work"}, work ? 1 : 0, (dialog, index) -> {
                 dialog.dismiss();
                 if ((index == 1) != work) startActivity(new Intent(this, work ? Browser.class : Work.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            }).show();
+            }).setNegativeButton("Cancel", null).create());
     }
     private void visit(String url) {
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(address.getWindowToken(), 0);
@@ -184,6 +250,9 @@ public class Browser extends Activity {
             address.setSelection(0);
         }
         count.setText(String.valueOf(tabs.size()));
+        count.setContentDescription("Manage tabs, " + tabs.size() + " open");
+        reload.setEnabled(active.getUrl() != null);
+        reload.setAlpha(reload.isEnabled() ? 1f : .4f);
         back.setEnabled(active.canGoBack());
         forward.setEnabled(active.canGoForward());
         back.setAlpha(back.isEnabled() ? 1f : .45f);
@@ -192,7 +261,10 @@ public class Browser extends Activity {
         progress.setVisibility(active.getUrl() != null && active.getProgress() < 100 ? View.VISIBLE : View.INVISIBLE);
     }
     private void select(WebView next) {
-        address.clearFocus();
+        if (address.hasFocus()) {
+            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(address.getWindowToken(), 0);
+            address.clearFocus();
+        }
         if (active != null) active.onPause();
         viewport.removeAllViews();
         active = next;
@@ -243,16 +315,47 @@ public class Browser extends Activity {
         select(page);
     }
     private void tabMenu() {
-        String[] labels = new String[tabs.size()];
-        for (int i = 0; i < tabs.size(); i++) {
-            WebView t = tabs.get(i);
-            labels[i] = t.getTitle() != null ? t.getTitle() : t.getUrl() != null ? t.getUrl() : "New tab";
-        }
-        new AlertDialog.Builder(this).setTitle(work ? "Work tabs" : "Personal tabs")
-            .setSingleChoiceItems(labels, tabs.indexOf(active), (dialog, index) -> {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout entries = new LinearLayout(this);
+        entries.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(entries);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle((work ? "Work" : "Personal") + " tabs (" + tabs.size() + ")")
+            .setView(scroll)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("New tab", (d, which) -> newTab()).create();
+        for (WebView tab : tabs) {
+            LinearLayout entry = row();
+            String host = tab.getUrl() == null ? null : android.net.Uri.parse(tab.getUrl()).getHost();
+            String name = TextUtils.isEmpty(tab.getTitle()) ? (host == null ? "New tab" : host) : tab.getTitle();
+            Button choose = button(name, (tab == active ? "Current tab, " : "") + name, () -> {
                 dialog.dismiss();
-                select(tabs.get(index));
-            }).setNegativeButton("Close current tab", (dialog, which) -> closeTab()).show();
+                select(tab);
+            });
+            choose.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            choose.setPaddingRelative(dp(16), 0, dp(12), 0);
+            if (tab == active) {
+                choose.setTextColor(accent);
+                choose.setTypeface(Typeface.DEFAULT_BOLD);
+                choose.setSelected(true);
+            }
+            cell(entry, choose, 1);
+            entry.addView(icon(R.drawable.ic_close, "Close " + name, () -> {
+                dialog.dismiss();
+                if (tab == active) closeTab();
+                else if (tabs.remove(tab)) {
+                    tab.destroy();
+                    refresh();
+                }
+            }), dp(48), dp(48));
+            entries.addView(entry);
+        }
+        showDialog(dialog);
+        if (tabs.size() >= 12) {
+            Button add = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            add.setEnabled(false);
+            add.setAlpha(.45f);
+        }
     }
     private void closeTab() {
         WebView old = active;
@@ -265,7 +368,11 @@ public class Browser extends Activity {
         else select(tabs.get(Math.min(index, tabs.size() - 1)));
     }
     private void goBack() {
-        if (active.canGoBack()) active.goBack();
+        if (address.hasFocus()) {
+            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(address.getWindowToken(), 0);
+            address.clearFocus();
+            address.setError(null);
+        } else if (active.canGoBack()) active.goBack();
         else if (tabs.size() > 1) closeTab();
         else moveTaskToBack(true);
     }
