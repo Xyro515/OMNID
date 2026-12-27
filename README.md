@@ -6,7 +6,7 @@
 
 **Settings** (Ctrl+,) brings Appearance, New tab, Workspaces, Library, Privacy, Resources and About into one searchable panel. Type **downloads** or **permissions** and press Enter to jump to that section. Search engine changes apply immediately. Save or cancel appearance previews before opening a tool.
 
-**Links on Windows** that request a separate page open in a new tab in the same workspace or private window. Normal links still open in place. Sites can still request dedicated popups for dialogs such as sign-in.
+**Links on Windows** that request a separate page open in a new tab in the same workspace or private window. Drag a web link onto the tab strip or **+** to open it in a new tab and keep the original page open. Normal clicks still open in place. Sites can still request dedicated popups for dialogs such as sign-in.
 
 **Private windows** (Ctrl+Shift+N) use the regular tab strip, address bar, theme and new-tab page. The Private badge stays visible while you browse. Tabs and popups share one temporary session per private window. Closing the last tab ends that session. Files you save remain on disk.
 

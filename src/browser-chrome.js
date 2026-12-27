@@ -235,7 +235,34 @@ async function navigate(input) {
   }
 }
 
+function bindLinkDrops() {
+  const strip = $('tabs');
+  const plus = $('new-tab');
+  strip.addEventListener('dragover', event => {
+    const { types } = event.dataTransfer;
+    if (types.includes('application/x-identity-tab') || types.includes('Files') ||
+        !(types.includes('text/uri-list') || types.includes('text/plain'))) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    plus.classList.add('link-drop');
+  });
+  strip.addEventListener('dragleave', event => {
+    if (!strip.contains(event.relatedTarget)) plus.classList.remove('link-drop');
+  });
+  strip.addEventListener('drop', event => {
+    plus.classList.remove('link-drop');
+    const data = event.dataTransfer;
+    if (data.types.includes('application/x-identity-tab')) return;
+    event.preventDefault();
+    if (!current || data.types.includes('Files')) return;
+    const uri = data.getData('text/uri-list').split(/\r?\n/).find(line => line.trim() && !line.startsWith('#'));
+    const url = (uri || data.getData('text/plain')).trim();
+    if (/^https?:\/\/\S+$/i.test(url)) call('dropLink', { tabId: current.id, url });
+  });
+}
+
 function bindNavigation() {
+  bindLinkDrops();
   for (const id of ['back', 'forward']) $(id).onclick = () => call(id);
   $('reload').onclick = () => call(current.loading ? 'stop' : 'reload');
 

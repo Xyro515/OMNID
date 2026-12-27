@@ -32,6 +32,11 @@ function pageURL(value) {
   return url && !url.username && !url.password ? url.href : null;
 }
 
+function droppedURL(value) {
+  return typeof value === 'string' && value.length < 8192 && value !== blankURL &&
+    !/[\s\p{Cc}]/u.test(value) && pageURL(value);
+}
+
 function address(value, engine = 'google') {
   if (typeof value !== 'string' || value.length >= 8192) return null;
   value = value.trim();
@@ -253,6 +258,8 @@ function canRun(state, command, arg) {
   if (command === 'cleanApply') return scoped('token') && typeof arg.token === 'string' && uuid.test(arg.token);
   const validId = id => typeof id === 'string' && uuid.test(id);
   switch (command) {
+    case 'dropLink':
+      return exact('tabId', 'url') && arg.tabId === workspace.active && !!droppedURL(arg.url);
     case 'organize':
       return organize(workspace, arg) !== null;
     case 'resources':
@@ -301,5 +308,5 @@ function canRun(state, command, arg) {
   return false;
 }
 
-module.exports = { address, canRun, newTab, newWorkspace, opensTab, pageURL, permissionOrigin, pinnedCount, protectPath, providerURL, reopenURL,
+module.exports = { address, canRun, droppedURL, newTab, newWorkspace, opensTab, pageURL, permissionOrigin, pinnedCount, protectPath, providerURL, reopenURL,
   restore, restorePath, snapshot, usableWorkspace };

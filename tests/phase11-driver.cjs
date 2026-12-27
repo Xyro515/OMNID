@@ -183,6 +183,18 @@ async function check() {
   await until('first private address', () => inspectPrivate("document.getElementById('address').value.endsWith('/private-only')"))
   await inspectPrivate("document.querySelector('.tab:not(.active) .close').click()")
   await until('private tab disposed', () => secondPage.isDestroyed())
+  await inspectPrivate(`(() => {
+    const dataTransfer = new DataTransfer()
+    dataTransfer.setData('text/plain', '${origin}/private-drop')
+    document.querySelector('.tab.active .choose').dispatchEvent(
+      new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
+  })()`)
+  await until('private drop opens a tab', () => inspectPrivate("document.querySelectorAll('.tab').length === 2 && current.url.endsWith('/private-drop')"))
+  const dropped = privateWin.contentView.children.find(v => v.webContents && v.webContents !== isolated).webContents
+  assert.equal(dropped.session, partition)
+  assert.equal(isolated.getURL(), origin + '/private-only')
+  await inspectPrivate("document.querySelector('.tab.active .close').click()")
+  await until('private drop tab disposed', () => dropped.isDestroyed())
   await isolated.executeJavaScript("void window.open('/link-private')", true)
   await until('new private link tab', () => inspectPrivate("document.querySelectorAll('.tab').length === 2 && document.getElementById('address').value.endsWith('/link-private')"))
   const linked = privateWin.contentView.children.find(v => v.webContents && v.webContents !== isolated).webContents

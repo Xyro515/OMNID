@@ -1188,9 +1188,12 @@ function perform(name, arg) {
       publish(false);
       return true;
     }
+    case 'dropLink':
     case 'openProvider': {
-      const url = providerURL(arg.provider);
+      if (name === 'dropLink' && (managing || hidden() || workspaceChanges.has(workspace.id))) return false;
+      const url = name === 'dropLink' ? pageURL(arg.url) : providerURL(arg.provider);
       const tab = { ...newTab(), url, title: tabTitle(url) };
+      if (name === 'dropLink') previousURLs.set(tab, 'about:blank');
       if (!commitWorkspace(workspace, { ...workspace, tabs: [...workspace.tabs, tab], active: tab.id })) return false;
       providerFocus = { tabId: tab.id, keepShellFocus: false };
       show();

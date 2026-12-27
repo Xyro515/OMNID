@@ -63,6 +63,32 @@ async function check() {
     assert.equal(await command('navigate', 'file:///offline-fixture'), false)
     await navigate('/alpha')
     const wc = view().webContents
+    const sourceId = (await tab()).id
+    for (const url of ['javascript:void(0)', 'file:///fixture', 'about:blank', 'https://user@example.test']) {
+      assert.equal(await command('dropLink', { tabId: sourceId, url }), false)
+    }
+    const point = await evaluate(`(() => {
+      const r = document.getElementById('new-tab').getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })()`)
+    const data = { dragOperationsMask: 1, items: [
+      { mimeType: 'text/uri-list', data: '# link\r\n' + origin + '/dropped' },
+      { mimeType: 'text/plain', data: 'link label' },
+    ] }
+    chrome.debugger.attach()
+    try {
+      for (const type of ['dragEnter', 'dragOver', 'drop']) {
+        await chrome.debugger.sendCommand('Input.dispatchDragEvent', { type, ...point, data })
+      }
+    } finally {
+      chrome.debugger.detach()
+    }
+    await until('dropped link opens a tab', async () => (await workspace()).tabs.length === 2)
+    await loaded('/dropped')
+    assert.equal(view().webContents.session, wc.session)
+    assert.equal(wc.getURL(), origin + '/alpha')
+    assert.equal(await command('close', (await tab()).id), true)
+    assert.equal(view().webContents, wc)
     await wc.executeJavaScript(`(() => {
       const link = document.createElement('a')
       link.href = '/linked'

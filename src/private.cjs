@@ -1,7 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { address, canRun, newTab, opensTab, pageURL } = require('./core.cjs');
+const { address, canRun, droppedURL, newTab, opensTab, pageURL } = require('./core.cjs');
 const { trackIcon } = require('./favicon.cjs');
 const { bindEditing, allowCopy } = require('./editing.cjs');
 
@@ -253,6 +253,13 @@ function openPrivate({
     switch (command) {
       case 'get':
         return state();
+      case 'dropLink': {
+        const url = droppedURL(value?.url);
+        if (!url || hidden() || value.tabId !== tab.id) return false;
+        select(createTab());
+        navigate(active, url, true);
+        return true;
+      }
       case 'tab':
         select(createTab());
         return true;
