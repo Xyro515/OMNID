@@ -262,6 +262,33 @@ function exampleState() {
   return { active: work.id, searchEngine: 'google', workspaces: [personal, work] };
 }
 
+test('spelling replacements and autocorrect preference stay with the focused page', async () => {
+  const { visible, getMenu } = await startWithState(JSON.stringify(exampleState()));
+  const page = [...visible][0].webContents;
+  page.focus();
+  const replacements = [];
+  const settings = [];
+  page.replaceMisspelling = word => replacements.push(word);
+  page.executeJavaScriptInIsolatedWorld = async (id, scripts) => settings.push([id, scripts[0].code.endsWith('(true)')]);
+  const open = () => {
+    page.emit('context-menu', {}, { isEditable: true, editFlags: {}, misspelledWord: 'tset', dictionarySuggestions: ['test'] });
+    return getMenu();
+  };
+  const menu = open();
+  const suggestion = menu.find(item => item.label === 'test');
+  const toggle = menu.find(item => item.type === 'checkbox');
+  assert.equal(toggle.checked, true);
+  suggestion.click();
+  toggle.click();
+  assert.equal(open().find(item => item.type === 'checkbox').checked, false);
+  page.emit('did-navigate', {}, 'https://example.test/next');
+  page.emit('dom-ready');
+  suggestion.click();
+  toggle.click();
+  assert.deepEqual(replacements, ['test']);
+  assert.deepEqual(settings, [[1003, false], [1003, false]]);
+});
+
 test('clipboard shortcuts and context menu target only the original focused document', async () => {
   const { win, visible, getMenu } = await startWithState(JSON.stringify(exampleState()));
   const page = [...visible][0].webContents;

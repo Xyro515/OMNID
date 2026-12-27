@@ -118,6 +118,35 @@ async function check() {
     assert.equal(decisions.length, 2)
     assert.equal(decisions[0][1], false)
     assert.deepEqual(decisions[1], ['clipboard-sanitized-write', true])
+    async function typeSpace(markup, value, expected) {
+      await page.executeJavaScript(`(() => {
+        document.getElementById('typing')?.remove()
+        document.body.insertAdjacentHTML('afterbegin', ${JSON.stringify(markup)})
+        const field = document.body.firstElementChild
+        field.id = 'typing'
+        if (field.isContentEditable) field.textContent = ${JSON.stringify(value)}
+        else field.value = ${JSON.stringify(value)}
+        field.focus()
+        if (field.isContentEditable) getSelection().collapse(field.firstChild, field.textContent.length)
+        else field.setSelectionRange(field.value.length, field.value.length)
+      })()`)
+      for (const type of ['keyDown', 'char', 'keyUp']) page.sendInputEvent({ type, keyCode: ' ' })
+      const read = "document.getElementById('typing').value ?? document.getElementById('typing').textContent"
+      await until('space entered', async () => (await page.executeJavaScript(read)).length > value.length)
+      assert.equal((await page.executeJavaScript(read)).replace(/\u00a0/g, ' '), expected + ' ')
+    }
+    await typeSpace('<textarea></textarea>', 'Fix teh', 'Fix the')
+    page.undo()
+    await until('undo correction', () => page.executeJavaScript("document.getElementById('typing').value === 'Fix teh'"))
+    await typeSpace('<div contenteditable="true"></div>', 'Teh', 'The')
+    await typeSpace('<input>', 'recieve', 'receive')
+    await typeSpace('<input type="password">', 'teh', 'teh')
+    await typeSpace('<input spellcheck="false">', 'teh', 'teh')
+    await typeSpace('<textarea autocorrect="off"></textarea>', 'teh', 'teh')
+    await typeSpace('<textarea lang="de"></textarea>', 'teh', 'teh')
+    await typeSpace('<textarea></textarea>', 'TEH', 'TEH')
+    await typeSpace('<textarea></textarea>', 'https://example.test/teh', 'https://example.test/teh')
+    await page.executeJavaScript("document.getElementById('typing').remove()")
     // Send real key events, intercepting only the final Chromium edit calls.
     for (const target of [shell, page]) {
       target.focus()
