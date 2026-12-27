@@ -2,7 +2,7 @@
 
 > Original desktop browser with traditional Chrome-style browsing, Opera GX-inspired visuals and independent Google account workspaces.
 
-**Windows 11 roadmap · December 2026.** Phases 00–07 are complete. [Phase 08](phase-08.md) passed offline regression testing with static analysis outstanding. [Phase 09](phase-09.md) has a tested unsigned x64 package and local update flow. Production signing and installed upgrade testing remain open. [Phase 12](phase-12.md) is included in the 0.1.8 test build.
+**Windows 11 roadmap · December 2026.** Phases 00–07 are complete. [Phase 08](phase-08.md) passed offline regression testing with static analysis outstanding. [Phase 09](phase-09.md) has a tested unsigned x64 package and local update flow. Production signing and installed upgrade testing remain open. [Phase 12](phase-12.md) is included in the 0.1.9 test build.
 
 **Opera GX feature roadmap** — [Follow-up phases](#follow-up-phases) · [8 priority features](#priority-features) · [Additional features](#additional-features) · [Release checks](#release-checks)
 
@@ -199,7 +199,7 @@ The original estimate of 37–71 development days assumes one AI-assisted develo
 
 ### Follow-up phases
 
-[Phase 10](phase-10.md), [Phase 11](phase-11.md) and [Phase 12](phase-12.md) are implemented in the 0.1.8 test build. Phases 13 and 14 remain proposed and are arranged by priority. The [priority features](#priority-features) and [additional features](#additional-features) below share these phase numbers.
+[Phase 10](phase-10.md), [Phase 11](phase-11.md) and [Phase 12](phase-12.md) are implemented in the 0.1.9 test build. Phases 13 and 14 remain proposed and are arranged by priority. The [priority features](#priority-features) and [additional features](#additional-features) below share these phase numbers.
 
 | Phase | Deliverable | Priority | Starting point |
 |---|---|---|---|
